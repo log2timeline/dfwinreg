@@ -124,21 +124,21 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
             return
 
         # pylint: disable=protected-access
-        mapping_version = getattr(self._registry, "_mapping_version", None)
-        if mapping_version is not None and self._unresolved_version == mapping_version:
+        mapped_version = getattr(self._registry, "_mapped_version", None)
+
+        if mapped_version is not None and self._unresolved_version == mapped_version:
             return
 
         key_path = key_paths.JoinKeyPath(
             [self._key_path_prefix, self._relative_key_path]
         )
-
         try:
             self._registry_key = self._registry.GetKeyByPath(key_path)
         except RuntimeError:
             pass
 
         if not self._registry_key:
-            self._unresolved_version = mapping_version
+            self._unresolved_version = mapped_version
             return
 
         self._registry_subkeys_pending = True
@@ -160,7 +160,6 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
         path_segments = [
             segment.split(definitions.KEY_PATH_SEPARATOR) for segment in path_segments
         ]
-
         # Flatten the sublists into one list.
         path_segments = [element for sublist in path_segments for element in sublist]
 
