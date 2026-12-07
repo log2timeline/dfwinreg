@@ -688,22 +688,14 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
                             self.assertEqual(sub_registry_key.name, expected.name)
                             self.assertEqual(sub_registry_key.offset, expected.offset)
 
-                self.assertEqual(
-                    len(
-                        registry_file._key_helper._subkey_name_index_cache._subkey_name_indexes
-                    ),
-                    1,
-                )
+                name_index_cache = registry_file._key_helper._subkey_name_index_cache
+                self.assertEqual(len(name_index_cache._subkey_name_indexes), 1)
 
             finally:
                 registry_file.Close()
 
-            self.assertEqual(
-                len(
-                    registry_file._key_helper._subkey_name_index_cache._subkey_name_indexes
-                ),
-                0,
-            )
+            name_index_cache = registry_file._key_helper._subkey_name_index_cache
+            self.assertEqual(len(name_index_cache._subkey_name_indexes), 0)
 
     def testGetSubkeyByPath(self):
         """Tests the GetSubkeyByPath function."""
