@@ -548,8 +548,8 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
             )
 
 
-class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
-    """Windows Registry key helper."""
+class REGFSubkeyNameIndexCache:
+    """Cache of case-insensitive subkey name indexes of Windows Registry keys."""
 
     # Number of lookups by name of a key before its subkey name index is built.
     _SUBKEY_INDEX_LOOKUP_THRESHOLD = 3
@@ -567,13 +567,11 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
     _NOT_INDEXED = object()
 
     def __init__(self):
-        """Initializes the Windows Registry key helper."""
+        """Initializes the subkey name index cache."""
         super().__init__()
         self._subkey_lookup_counts = {}
         self._subkey_name_indexes = {}
         self._subkey_name_indexes_size = 0
-        self._virtual_keys_by_path = {}
-        self._virtual_subkeys_by_parent = {}
 
     @classmethod
     def _IsASCII(cls, string):
@@ -624,7 +622,7 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
 
         return subkey_name_index
 
-    def ClearCaches(self):
+    def Clear(self):
         """Clears the subkey name indexes."""
         self._subkey_lookup_counts.clear()
         self._subkey_name_indexes.clear()
@@ -681,6 +679,35 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
             return False, None
 
         return True, name_index.get(name.upper())
+
+
+class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
+    """Windows Registry key helper."""
+
+    def __init__(self):
+        """Initializes the Windows Registry key helper."""
+        super().__init__()
+        self._subkey_name_index_cache = REGFSubkeyNameIndexCache()
+        self._virtual_keys_by_path = {}
+        self._virtual_subkeys_by_parent = {}
+
+    def ClearCaches(self):
+        """Clears the subkey name indexes."""
+        self._subkey_name_index_cache.Clear()
+
+    def GetSubkeyIndexByName(self, pyregf_key, name):
+        """Retrieves the index of a subkey by name using a lazily built name index.
+
+        Args:
+          pyregf_key (pyregf.key): pyregf key object.
+          name (str): name of the subkey.
+
+        Returns:
+          tuple[bool, int]: True if the name index could be used, in which case the
+              subkey index or None if there is no such subkey, or False and None
+              if the caller needs to fall back to pyregf.
+        """
+        return self._subkey_name_index_cache.GetSubkeyIndexByName(pyregf_key, name)
 
     def AddVirtualKey(self, relative_key_path, pyregf_key):
         """Adds a virtual key.

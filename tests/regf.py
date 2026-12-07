@@ -563,13 +563,15 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
             pyregf_key, key_helper=key_helper, relative_key_path="\\Parent"
         )
 
-        threshold = key_helper._SUBKEY_INDEX_LOOKUP_THRESHOLD
+        threshold = key_helper._subkey_name_index_cache._SUBKEY_INDEX_LOOKUP_THRESHOLD
 
         # The index is only built after a number of lookups by name.
         for _ in range(threshold - 1):
             self.assertIsNotNone(registry_key.GetSubkeyByName("Key3"))
         self.assertEqual(pyregf_key.by_name_calls, threshold - 1)
-        self.assertEqual(len(key_helper._subkey_name_indexes), 0)
+        self.assertEqual(
+            len(key_helper._subkey_name_index_cache._subkey_name_indexes), 0
+        )
 
         calls = pyregf_key.by_name_calls
         for name in names + ["KEY7", "key19", "Bogus", "bogus", "Key", "Key100"]:
@@ -585,7 +587,9 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
 
         # Only the lookup that built the index used the linear scan.
         self.assertLessEqual(pyregf_key.by_name_calls, calls + 1)
-        self.assertEqual(len(key_helper._subkey_name_indexes), 1)
+        self.assertEqual(
+            len(key_helper._subkey_name_index_cache._subkey_name_indexes), 1
+        )
 
         # Duplicate names resolve to the first sub key.
         self.assertEqual(registry_key.GetSubkeyByName("DUP").name, "Dup")
@@ -604,13 +608,17 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
         self.assertEqual(pyregf_key.by_name_calls, calls + 1)
 
         key_helper.ClearCaches()
-        self.assertEqual(len(key_helper._subkey_name_indexes), 0)
+        self.assertEqual(
+            len(key_helper._subkey_name_index_cache._subkey_name_indexes), 0
+        )
 
     def testGetSubkeyByNameIndexFallbacks(self):
         """Tests the subkey name index fallbacks and memory bounds."""
         # pylint: disable=invalid-name
         key_helper = regf.REGFWinRegistryKeyHelper()
-        setattr(key_helper, "_SUBKEY_INDEX_LOOKUP_THRESHOLD", 1)
+        setattr(
+            key_helper._subkey_name_index_cache, "_SUBKEY_INDEX_LOOKUP_THRESHOLD", 1
+        )
 
         # Keys with few sub keys are not indexed.
         pyregf_key = FakeNamedPyREGFKey(100, "Small", ["A", "B"])
@@ -639,13 +647,15 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
 
         # The total size of the indexes is bounded.
         key_helper.ClearCaches()
-        setattr(key_helper, "_MAXIMUM_SUBKEY_INDEX_NAMES", 25)
+        setattr(key_helper._subkey_name_index_cache, "_MAXIMUM_SUBKEY_INDEX_NAMES", 25)
         names = [f"Key{index:d}" for index in range(10)]
         for offset in (1000, 2000, 3000, 4000):
             pyregf_key = FakeNamedPyREGFKey(offset, "Wide", names)
             registry_key = regf.REGFWinRegistryKey(pyregf_key, key_helper=key_helper)
             self.assertIsNotNone(registry_key.GetSubkeyByName("key9"))
-            self.assertLessEqual(key_helper._subkey_name_indexes_size, 25)
+            self.assertLessEqual(
+                key_helper._subkey_name_index_cache._subkey_name_indexes_size, 25
+            )
 
     def testGetSubkeyByNameIndexFile(self):
         """Tests the subkey name index against pyregf on a wide key."""
@@ -678,12 +688,22 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
                             self.assertEqual(sub_registry_key.name, expected.name)
                             self.assertEqual(sub_registry_key.offset, expected.offset)
 
-                self.assertEqual(len(registry_file._key_helper._subkey_name_indexes), 1)
+                self.assertEqual(
+                    len(
+                        registry_file._key_helper._subkey_name_index_cache._subkey_name_indexes
+                    ),
+                    1,
+                )
 
             finally:
                 registry_file.Close()
 
-            self.assertEqual(len(registry_file._key_helper._subkey_name_indexes), 0)
+            self.assertEqual(
+                len(
+                    registry_file._key_helper._subkey_name_index_cache._subkey_name_indexes
+                ),
+                0,
+            )
 
     def testGetSubkeyByPath(self):
         """Tests the GetSubkeyByPath function."""
