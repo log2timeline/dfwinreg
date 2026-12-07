@@ -17,9 +17,6 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
     # Maximum number of key path lookups to cache.
     _MAXIMUM_KEY_CACHE_SIZE = 4096
 
-    # Cache value for a key path that does not exist in the file.
-    _MISSING_KEY = object()
-
     def __init__(self, ascii_codepage="cp1252", key_path_prefix=""):
         """Initializes the Windows Registry file.
 
@@ -75,11 +72,9 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
           pyregf.key: Windows Registry key or None if not available.
         """
         lookup_key_path = relative_key_path.upper()
-        pyregf_key = self._pyregf_key_cache.get(lookup_key_path)
-        if pyregf_key is not None:
-            if pyregf_key is self._MISSING_KEY:
-                return None
-            return pyregf_key
+        # Note that a key path that does not exist is cached as None.
+        if lookup_key_path in self._pyregf_key_cache:
+            return self._pyregf_key_cache[lookup_key_path]
 
         try:
             pyregf_key = self._regf_file.get_key_by_path(relative_key_path)
@@ -90,9 +85,7 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
             # Evict the oldest entry, dictionaries preserve insertion order.
             del self._pyregf_key_cache[next(iter(self._pyregf_key_cache))]
 
-        self._pyregf_key_cache[lookup_key_path] = (
-            self._MISSING_KEY if pyregf_key is None else pyregf_key
-        )
+        self._pyregf_key_cache[lookup_key_path] = pyregf_key
         return pyregf_key
 
     def AddCurrentControlSetKey(self):
