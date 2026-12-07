@@ -410,8 +410,8 @@ class WinRegistrySearcher:
                     sub_find_specs.append(find_spec)
 
             if sub_find_specs:
-                if len(stack) >= interface.MAXIMUM_KEY_DEPTH:
-                    raise RecursionError("Maximum key depth exceeded.")
+                if len(stack) >= interface.WinRegistryKey.MAXIMUM_RECURSION_DEPTH:
+                    raise RecursionError("Maximum recursion depth exceeded.")
 
                 stack.append(
                     (iter(registry_key.GetSubkeys()), sub_find_specs, segment_index + 1)

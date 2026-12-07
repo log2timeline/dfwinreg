@@ -96,14 +96,13 @@ class WinRegistryFileReader:
         """
 
 
-# Maximum depth of a key hierarchy that is traversed, which guards against
-# hierarchies that contain a cycle. The previous recursive implementation failed
-# with a RecursionError at a depth of about 1000.
-MAXIMUM_KEY_DEPTH = 4096
-
-
 class WinRegistryKey:
     """Windows Registry key interface."""
+
+    # Maximum recursion depth of a key hierarchy that is traversed, which guards
+    # against hierarchies that contain a cycle. The previous recursive
+    # implementation failed with a RecursionError at a depth of about 1000.
+    MAXIMUM_RECURSION_DEPTH = 4096
 
     def __init__(self, key_helper=None, key_path_prefix="", relative_key_path=""):
         """Initializes a Windows Registry key.
@@ -236,8 +235,8 @@ class WinRegistryKey:
 
             yield subkey
 
-            if len(subkey_iterators) >= MAXIMUM_KEY_DEPTH:
-                raise RecursionError("Maximum key depth exceeded.")
+            if len(subkey_iterators) >= self.MAXIMUM_RECURSION_DEPTH:
+                raise RecursionError("Maximum recursion depth exceeded.")
 
             subkey_iterators.append(iter(subkey.GetSubkeys()))
 
