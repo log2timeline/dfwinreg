@@ -110,13 +110,8 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         Returns:
           WinRegistryKey: Windows Registry key or None if not available.
         """
-        key_path_upper = key_path.upper()
-        if key_path_upper.startswith(self._key_path_prefix_upper):
-            relative_key_path = key_path[self._key_path_prefix_length :]
-        elif key_path.startswith(definitions.KEY_PATH_SEPARATOR):
-            relative_key_path = key_path
-            key_path = "".join([self._key_path_prefix, relative_key_path])
-        else:
+        relative_key_path = self._GetRelativeKeyPath(key_path)
+        if relative_key_path is None:
             return None
 
         if relative_key_path and relative_key_path[0] == "\\":
@@ -569,8 +564,10 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
         if not pyregf_key:
             return None
 
-        lookup_key_path = relative_key_path.upper()
-        virtual_subkeys = self._virtual_subkeys_by_parent.get(lookup_key_path)
+        virtual_subkeys = None
+        if self._virtual_subkeys_by_parent:
+            lookup_key_path = relative_key_path.upper()
+            virtual_subkeys = self._virtual_subkeys_by_parent.get(lookup_key_path)
 
         if not virtual_subkeys:
             return REGFWinRegistryKey(
@@ -700,13 +697,15 @@ class REGFWinRegistryValue(interface.WinRegistryValue):
           WinRegistryValueError: if the value data cannot be read.
         """
         try:
-            if self._pyregf_value.type in self._STRING_VALUE_TYPES:
+            value_type = self._pyregf_value.type
+
+            if value_type in self._STRING_VALUE_TYPES:
                 value_data = self._pyregf_value.get_data_as_string()
 
-            elif self._pyregf_value.type in definitions.INTEGER_VALUE_TYPES:
+            elif value_type in definitions.INTEGER_VALUE_TYPES:
                 value_data = self._pyregf_value.get_data_as_integer()
 
-            elif self._pyregf_value.type == definitions.REG_MULTI_SZ:
+            elif value_type == definitions.REG_MULTI_SZ:
                 value_data = self._pyregf_value.get_data_as_multi_string()
 
             else:
