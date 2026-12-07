@@ -3,6 +3,7 @@
 
 import unittest
 
+from dfwinreg import definitions
 from dfwinreg import errors
 from dfwinreg import regf
 
@@ -63,14 +64,102 @@ class FakePyREGFValue:
         raise OSError("raised for testing purposes.")
 
 
+class FakePyREGFSelectValue:
+    """Fake pyregf integer value for testing."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, integer):
+        """Initializes a fake pyregf integer value.
+
+        Args:
+          integer (int): integer value.
+        """
+        super().__init__()
+        self._integer = integer
+        self.type = 4
+
+    def get_data_as_integer(self):
+        """Retrieves the data as an integer.
+
+        Returns:
+          int: integer value.
+        """
+        return self._integer
+
+
+class FakePyREGFSelectKey:
+    """Fake pyregf Select key for testing."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, values):
+        """Initializes a fake pyregf Select key.
+
+        Args:
+          values (dict[str, int]): integer values per name.
+        """
+        super().__init__()
+        self._values = values
+
+    def get_value_by_name(self, name):
+        """Retrieves a value by name.
+
+        Args:
+          name (str): name of the value.
+
+        Returns:
+          FakePyREGFSelectValue: value or None if not available.
+        """
+        integer = self._values.get(name, None)
+        if integer is None:
+            return None
+
+        return FakePyREGFSelectValue(integer)
+
+
 class REGFWinRegistryFileTest(test_lib.BaseTestCase):
     """Tests for the REGF Windows Registry file."""
 
     # pylint: disable=protected-access
 
     # TODO: add tests for _CreateKey
-    # TODO: add tests for _GetCurrentControlSetKeyPath
     # TODO: add tests for _GetKeyByPathFromFile
+
+    def testGetCurrentControlSetKey(self):
+        """Tests the _GetCurrentControlSetKey function."""
+        # pylint: disable=invalid-name
+        registry_file = regf.REGFWinRegistryFile()
+
+        requested_paths = []
+
+        def GetKeyByPathFromFile(relative_key_path):
+            requested_paths.append(relative_key_path)
+            if relative_key_path == "\\Select":
+                return FakePyREGFSelectKey(select_values)
+            return relative_key_path
+
+        setattr(registry_file, "_GetKeyByPathFromFile", GetKeyByPathFromFile)
+
+        select_values = {"Current": 2, "Default": 1}
+        result = registry_file._GetCurrentControlSetKey()
+        self.assertEqual(result, "\\ControlSet002")
+
+        # An invalid Current value must fall back to the Default value.
+        for current_value in (0, 1000):
+            select_values = {"Current": current_value, "Default": 1}
+            result = registry_file._GetCurrentControlSetKey()
+            self.assertEqual(result, "\\ControlSet001")
+
+        # Fall back to the LastKnownGood value.
+        select_values = {"Current": 0, "Default": 1000, "LastKnownGood": 3}
+        result = registry_file._GetCurrentControlSetKey()
+        self.assertEqual(result, "\\ControlSet003")
+
+        # No valid value.
+        select_values = {"Current": 0, "Default": 1000}
+        result = registry_file._GetCurrentControlSetKey()
+        self.assertIsNone(result)
 
     def testAddCurrentControlSetKey(self):
         """Tests the AddCurrentControlSetKey function."""
@@ -180,6 +269,33 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
             try:
                 root_key = registry_file.GetRootKey()
                 self.assertIsNone(root_key)
+
+            finally:
+                registry_file.Close()
+
+    def testGetKeyByPathWithVirtualKeySegmentBoundary(self):
+        """Tests the GetKeyByPath function with a virtual key path segment."""
+        test_path = self._GetTestFilePath(["SYSTEM"])
+        self._SkipIfPathNotExists(test_path)
+
+        registry_file = regf.REGFWinRegistryFile(
+            key_path_prefix="HKEY_LOCAL_MACHINE\\System"
+        )
+
+        with open(test_path, "rb") as file_object:
+            registry_file.Open(file_object)
+            registry_file.AddCurrentControlSetKey()
+
+            try:
+                registry_key = registry_file.GetKeyByPath(
+                    "\\CurrentControlSet\\Services"
+                )
+                self.assertIsNotNone(registry_key)
+                self.assertEqual(registry_key.name, "Services")
+
+                # The virtual key name must match a complete path segment.
+                registry_key = registry_file.GetKeyByPath("\\CurrentControlSetServices")
+                self.assertIsNone(registry_key)
 
             finally:
                 registry_file.Close()
@@ -692,6 +808,48 @@ class VirtualREGFWinRegistryKeyTest(test_lib.BaseTestCase):
                 registry_file.Close()
 
 
+class REGFWinRegistryKeyHelperTest(test_lib.BaseTestCase):
+    """Tests for the REGF Windows Registry key helper."""
+
+    # pylint: disable=protected-access
+
+    def testCreateKey(self):
+        """Tests the CreateKey function."""
+
+        class CountingPath(str):
+            """String that counts upper() calls."""
+
+            upper_calls = 0
+
+            def upper(self):
+                """Upper-cases the string and counts the call."""
+                CountingPath.upper_calls += 1
+                return super().upper()
+
+        key_helper = regf.REGFWinRegistryKeyHelper()
+
+        self.assertIsNone(key_helper.CreateKey("HKLM", "\\Software", None))
+
+        # Without virtual keys the relative path is not upper-cased.
+        relative_key_path = CountingPath("\\Software")
+        registry_key = key_helper.CreateKey("HKLM", relative_key_path, FakePyREGFKey())
+        self.assertIsInstance(registry_key, regf.REGFWinRegistryKey)
+        self.assertNotIsInstance(registry_key, regf.VirtualREGFWinRegistryKey)
+        self.assertEqual(CountingPath.upper_calls, 0)
+
+        # With virtual keys the relative path is looked up case insensitively.
+        key_helper.AddVirtualKey("\\Software\\Virtual", FakePyREGFKey())
+
+        registry_key = key_helper.CreateKey(
+            "HKLM", CountingPath("\\SOFTWARE"), FakePyREGFKey()
+        )
+        self.assertIsInstance(registry_key, regf.VirtualREGFWinRegistryKey)
+        self.assertEqual(CountingPath.upper_calls, 1)
+
+        registry_key = key_helper.CreateKey("HKLM", "\\Other", FakePyREGFKey())
+        self.assertNotIsInstance(registry_key, regf.VirtualREGFWinRegistryKey)
+
+
 class REGFWinRegistryValueTest(test_lib.BaseTestCase):
     """Tests for the REGF Windows Registry value."""
 
@@ -764,6 +922,58 @@ class REGFWinRegistryValueTest(test_lib.BaseTestCase):
 
             finally:
                 registry_file.Close()
+
+    def testGetDataAsObjectReadsTypeOnce(self):
+        """Tests GetDataAsObject reads the value type once."""
+
+        class CountingValue:
+            """Fake pyregf value that counts reads of the type."""
+
+            # pylint: disable=invalid-name
+
+            name = "Test"
+
+            def __init__(self, value_type):
+                """Initializes a counting fake value."""
+                super().__init__()
+                self._value_type = value_type
+                self.type_reads = 0
+
+            @property
+            def type(self):
+                """str: value type."""
+                self.type_reads += 1
+                return self._value_type
+
+            def get_data_as_integer(self):
+                """Retrieves the data as an integer."""
+                return 1
+
+            def get_data_as_multi_string(self):
+                """Retrieves the data as a multi string."""
+                return ["a"]
+
+            def get_data_as_string(self):
+                """Retrieves the data as a string."""
+                return "a"
+
+            @property
+            def data(self):
+                """bytes: value data."""
+                return b"a"
+
+        expected_values = (
+            ("REG_SZ", "a"),
+            ("REG_DWORD", 1),
+            ("REG_MULTI_SZ", ["a"]),
+            ("REG_BINARY", b"a"),
+        )
+        for value_type, expected_data in expected_values:
+            fake_value = CountingValue(getattr(definitions, value_type))
+            registry_value = regf.REGFWinRegistryValue(fake_value)
+
+            self.assertEqual(registry_value.GetDataAsObject(), expected_data)
+            self.assertEqual(fake_value.type_reads, 1)
 
     def testGetDataAsObject(self):
         """Tests the GetDataAsObject function."""
