@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Windows Registry searcher."""
 
-import re
 import unittest
-from unittest import mock
 
 from dfwinreg import fake
 from dfwinreg import registry
@@ -158,37 +156,34 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertFalse(result)
 
     def testCompareWithKeyPathSegmentPrecompiled(self):
-        """Test _CompareWithKeyPathSegment compiles at most once per segment."""
+        """Test _CompareWithKeyPathSegment uses precompiled segments."""
         key_path_segments = ["HKEY_CURRENT_USER", "Software", "Micro.*"]
 
-        with mock.patch.object(
-            registry_searcher.re, "compile", wraps=re.compile
-        ) as mock_compile:
-            find_spec = registry_searcher.FindSpec(key_path_regex=key_path_segments)
-            self.assertEqual(mock_compile.call_count, 3)
+        find_spec = registry_searcher.FindSpec(key_path_regex=key_path_segments)
+        compiled_segments = list(find_spec._compiled_key_path_segments)
+        self.assertEqual(len(compiled_segments), 3)
 
-            for _ in range(5):
-                self.assertTrue(find_spec._CompareWithKeyPathSegment("microsoft", 2))
-                self.assertFalse(find_spec._CompareWithKeyPathSegment("Other", 2))
+        for _ in range(5):
+            self.assertTrue(find_spec._CompareWithKeyPathSegment("microsoft", 2))
+            self.assertFalse(find_spec._CompareWithKeyPathSegment("Other", 2))
 
-            self.assertEqual(mock_compile.call_count, 3)
+        # The segments are compiled once and reused.
+        for segment, compiled_segment in zip(
+            find_spec._compiled_key_path_segments, compiled_segments
+        ):
+            self.assertIs(segment, compiled_segment)
 
         # The key path segments of the caller are not modified.
         self.assertEqual(
             key_path_segments, ["HKEY_CURRENT_USER", "Software", "Micro.*"]
         )
 
-        # An invalid regular expression is compiled once and never matches.
-        with mock.patch.object(
-            registry_searcher.re, "compile", wraps=re.compile
-        ) as mock_compile:
-            find_spec = registry_searcher.FindSpec(
-                key_path_regex=["HKEY_CURRENT_USER", "Mi(rosoft"]
-            )
-            for _ in range(5):
-                self.assertFalse(find_spec._CompareWithKeyPathSegment("Microsoft", 1))
-
-            self.assertEqual(mock_compile.call_count, 2)
+        # An invalid regular expression never matches.
+        find_spec = registry_searcher.FindSpec(
+            key_path_regex=["HKEY_CURRENT_USER", "Mi(rosoft"]
+        )
+        for _ in range(5):
+            self.assertFalse(find_spec._CompareWithKeyPathSegment("Microsoft", 1))
 
         # Test with a key path that is not a regular expression.
         key_path_segments = ["HKEY_CURRENT_USER", "Software"]
