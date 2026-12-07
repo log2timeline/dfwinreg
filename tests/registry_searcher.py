@@ -163,6 +163,42 @@ class FindSpecTest(test_lib.BaseTestCase):
         result = find_spec._CompareWithKeyPathSegment("Microsoft", 2)
         self.assertFalse(result)
 
+    def testCompareWithKeyPathSegmentPrecompiled(self):
+        """Test _CompareWithKeyPathSegment uses precompiled segments."""
+        key_path_segments = ["HKEY_CURRENT_USER", "Software", "Micro.*"]
+
+        find_spec = registry_searcher.FindSpec(key_path_regex=key_path_segments)
+        compiled_segments = list(find_spec._compiled_key_path_segments)
+        self.assertEqual(len(compiled_segments), 3)
+
+        for _ in range(5):
+            self.assertTrue(find_spec._CompareWithKeyPathSegment("microsoft", 2))
+            self.assertFalse(find_spec._CompareWithKeyPathSegment("Other", 2))
+
+        # The segments are compiled once and reused.
+        for segment, compiled_segment in zip(
+            find_spec._compiled_key_path_segments, compiled_segments
+        ):
+            self.assertIs(segment, compiled_segment)
+
+        # The key path segments of the caller are not modified.
+        self.assertEqual(
+            key_path_segments, ["HKEY_CURRENT_USER", "Software", "Micro.*"]
+        )
+
+        # An invalid regular expression never matches.
+        find_spec = registry_searcher.FindSpec(
+            key_path_regex=["HKEY_CURRENT_USER", "Mi(rosoft"]
+        )
+        for _ in range(5):
+            self.assertFalse(find_spec._CompareWithKeyPathSegment("Microsoft", 1))
+
+        # Test with a key path that is not a regular expression.
+        key_path_segments = ["HKEY_CURRENT_USER", "Software"]
+        find_spec = registry_searcher.FindSpec(key_path=key_path_segments)
+        self.assertTrue(find_spec._CompareWithKeyPathSegment("SOFTWARE", 1))
+        self.assertEqual(key_path_segments, ["HKEY_CURRENT_USER", "Software"])
+
     def testAtLastKeyPathSegment(self):
         """Test the AtLastKeyPathSegment function."""
         find_spec = registry_searcher.FindSpec()
