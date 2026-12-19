@@ -17,10 +17,10 @@ class FakeWinRegTestCase(test_lib.BaseTestCase):
         """Opens a fake Windows Registry file.
 
         Args:
-          key_path_prefix (str): Windows Registry key path prefix.
+          key_path_prefix (Optional[str]): Windows Registry key path prefix.
 
         Returns:
-          FakeWinRegistryFileTest: fake Windows Registry file.
+          FakeWinRegistryFile: fake Windows Registry file.
         """
         registry_file = fake.FakeWinRegistryFile(key_path_prefix=key_path_prefix)
 
@@ -74,31 +74,42 @@ class FakeWinRegistryFileTest(FakeWinRegTestCase):
         key_path = "\\"
         registry_key = registry_file.GetKeyByPath(key_path)
         self.assertIsNotNone(registry_key)
-        self.assertEqual(registry_key.path, key_path)
+        self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE")
 
         # Test root key with prefix.
         key_path = "HKEY_LOCAL_MACHINE\\"
         registry_key = registry_file.GetKeyByPath(key_path)
         self.assertIsNotNone(registry_key)
-        self.assertEqual(registry_key.path, "\\")
+        self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE")
 
         # Test key without prefix.
         key_path = "\\Software"
         registry_key = registry_file.GetKeyByPath(key_path)
         self.assertIsNotNone(registry_key)
-        self.assertEqual(registry_key.path, key_path)
+        self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE\\Software")
 
         # Test key with prefix.
         key_path = "HKEY_LOCAL_MACHINE\\Software"
         registry_key = registry_file.GetKeyByPath(key_path)
         self.assertIsNotNone(registry_key)
-        self.assertEqual(registry_key.path, "\\Software")
+        self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE\\Software")
 
         # Test key with some depth.
         key_path = "\\Test\\Path\\Key"
         registry_key = registry_file.GetKeyByPath(key_path)
         self.assertIsNotNone(registry_key)
-        self.assertEqual(registry_key.path, key_path)
+        self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE\\Test\\Path\\Key")
+
+        # Prefix must match on a path-segment boundary.
+        registry_key = registry_file.GetKeyByPath("HKEY_LOCAL_MACHINESoftware")
+        self.assertIsNone(registry_key)
+
+        # Updating key path prefix propagates to existing keys.
+        registry_file.SetKeyPathPrefix("HKEY_CURRENT_USER")
+        registry_key = registry_file.GetKeyByPath("\\Software")
+        self.assertIsNotNone(registry_key)
+        self.assertEqual(registry_key.path, "HKEY_CURRENT_USER\\Software")
+        registry_file.SetKeyPathPrefix("HKEY_LOCAL_MACHINE")
 
         # Test non-existing keys.
         key_path = "\\Bogus"
@@ -140,7 +151,7 @@ class FakeWinRegistryFileTest(FakeWinRegTestCase):
             CountingPath("hkey_local_machine\\Software")
         )
         self.assertIsNotNone(registry_key)
-        self.assertEqual(registry_key.path, "\\Software")
+        self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE\\Software")
         self.assertEqual(CountingPath.upper_calls, 1)
 
         # Without a prefix every key path is relative to the file.
@@ -240,16 +251,21 @@ class FakeWinRegistryKeyTest(test_lib.BaseTestCase):
         self.assertIsNotNone(test_key)
         self.assertIsNotNone(test_value)
 
-        # Test with subkeys and values.
+        # Test with subkeys and values, including nested subkeys built bottom-up.
+        grandchild_key = fake.FakeWinRegistryKey("Explorer")
+        child_key = fake.FakeWinRegistryKey("Microsoft", subkeys=[grandchild_key])
         registry_key = fake.FakeWinRegistryKey(
             "Software",
             key_path_prefix=self._KEY_PATH_PREFIX,
             last_written_time=0,
             relative_key_path="",
-            subkeys=[test_key],
+            subkeys=[child_key],
             values=[test_value],
         )
         self.assertIsNotNone(registry_key)
+        self.assertEqual(
+            grandchild_key.path, "HKEY_CURRENT_USER\\Software\\Microsoft\\Explorer"
+        )
 
         # Test with duplicate subkeys and values.
         registry_key = fake.FakeWinRegistryKey(
@@ -298,6 +314,44 @@ class FakeWinRegistryKeyTest(test_lib.BaseTestCase):
 
         with self.assertRaises(KeyError):
             registry_key.AddValue(registry_value)
+
+    def testAddValueWithDefaultValue(self):
+        """Tests the AddValue function with a default value."""
+        registry_key = fake.FakeWinRegistryKey(
+            "Software",
+            key_path_prefix=self._KEY_PATH_PREFIX,
+            last_written_time=0,
+            relative_key_path="",
+        )
+
+        # Note that the name of the default (or nameless) value in a REGF file is
+        # None.
+        registry_value = fake.FakeWinRegistryValue(None)
+
+        registry_key.AddValue(registry_value)
+        self.assertEqual(registry_key.number_of_values, 1)
+
+        registry_value = registry_key.GetValueByName("")
+        self.assertIsNotNone(registry_value)
+        self.assertIsNone(registry_value.name)
+
+        # An empty name also refers to the default value.
+        with self.assertRaises(KeyError):
+            registry_key.AddValue(fake.FakeWinRegistryValue(""))
+
+        with self.assertRaises(KeyError):
+            registry_key.AddValue(fake.FakeWinRegistryValue(None))
+
+        # Test with the default value passed to the constructor.
+        registry_key = fake.FakeWinRegistryKey(
+            "Software",
+            values=[fake.FakeWinRegistryValue(None), fake.FakeWinRegistryValue("")],
+        )
+        self.assertEqual(registry_key.number_of_values, 1)
+
+        registry_value = registry_key.GetValueByName("")
+        self.assertIsNotNone(registry_value)
+        self.assertIsNone(registry_value.name)
 
     def testGetSubkeyByIndex(self):
         """Tests the GetSubkeyByIndex function."""
@@ -390,6 +444,9 @@ class FakeWinRegistryKeyTest(test_lib.BaseTestCase):
         registry_key = self._CreateTestKey()
 
         registry_value = registry_key.GetValueByName("")
+        self.assertIsNotNone(registry_value)
+
+        registry_value = registry_key.GetValueByName(None)
         self.assertIsNotNone(registry_value)
 
         registry_value = registry_key.GetValueByName("Bogus")
@@ -533,6 +590,22 @@ class FakeWinRegistryValueTest(test_lib.BaseTestCase):
         # Test REG_MULTI_SZ with unsupported data type.
         registry_value = fake.FakeWinRegistryValue(
             "MRU", data=("bogus", 0), data_type=definitions.REG_MULTI_SZ
+        )
+
+        with self.assertRaises(errors.WinRegistryValueError):
+            registry_value.GetDataAsObject()
+
+        # Test REG_SZ with invalid UTF-16-LE data.
+        registry_value = fake.FakeWinRegistryValue(
+            "MRU", data=b"\xff", data_type=definitions.REG_SZ
+        )
+
+        with self.assertRaises(errors.WinRegistryValueError):
+            registry_value.GetDataAsObject()
+
+        # Test REG_MULTI_SZ with invalid UTF-16-LE data.
+        registry_value = fake.FakeWinRegistryValue(
+            "MRU", data=b"\xff", data_type=definitions.REG_MULTI_SZ
         )
 
         with self.assertRaises(errors.WinRegistryValueError):

@@ -1,9 +1,6 @@
 """Glob to regular expression conversion."""
 
 import re
-import sys
-
-PY_3_7_AND_LATER = bool(tuple(sys.version_info[0:2]) >= (3, 7))
 
 
 def Glob2Regex(glob_pattern):
@@ -74,8 +71,7 @@ def Glob2Regex(glob_pattern):
             glob_pattern_index = glob_group_index + 1
 
             glob_group = glob_group.replace("\\", "\\\\")
-            if PY_3_7_AND_LATER:
-                glob_group = glob_group.replace("|", "\\|")
+            glob_group = glob_group.replace("|", "\\|")
 
             regex_pattern.append("[")
 

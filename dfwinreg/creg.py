@@ -21,8 +21,9 @@ class CREGWinRegistryFile(interface.WinRegistryFile):
           key_path_prefix (Optional[str]): Windows Registry key path prefix.
         """
         super().__init__(ascii_codepage=ascii_codepage, key_path_prefix=key_path_prefix)
-        self._file_object = None
         self._creg_file = pycreg.file()
+        self._file_object = None
+
         self._creg_file.set_ascii_codepage(ascii_codepage)
 
     def Close(self):
@@ -152,8 +153,8 @@ class CREGWinRegistryKey(interface.WinRegistryKey):
             raise IndexError("Index out of bounds.")
 
         pycreg_key = self._pycreg_key.get_sub_key(index)
-        relative_key_path = key_paths.JoinKeyPath(
-            [self._relative_key_path, pycreg_key.name]
+        relative_key_path = key_paths.AppendKeyPathSegment(
+            self._relative_key_path, pycreg_key.name
         )
         return CREGWinRegistryKey(
             pycreg_key,
@@ -175,8 +176,8 @@ class CREGWinRegistryKey(interface.WinRegistryKey):
         if not pycreg_key:
             return None
 
-        relative_key_path = key_paths.JoinKeyPath(
-            [self._relative_key_path, pycreg_key.name]
+        relative_key_path = key_paths.AppendKeyPathSegment(
+            self._relative_key_path, pycreg_key.name
         )
         return CREGWinRegistryKey(
             pycreg_key,
@@ -194,11 +195,17 @@ class CREGWinRegistryKey(interface.WinRegistryKey):
         Returns:
           WinRegistryKey: Windows Registry subkey or None if not found.
         """
-        pycreg_key = self._pycreg_key.get_sub_key_by_path(key_path)
+        try:
+            pycreg_key = self._pycreg_key.get_sub_key_by_path(key_path)
+        except OSError:
+            return None
+
         if not pycreg_key:
             return None
 
-        relative_key_path = key_paths.JoinKeyPath([self._relative_key_path, key_path])
+        relative_key_path = key_paths.AppendKeyPathSegment(
+            self._relative_key_path, key_path
+        )
         return CREGWinRegistryKey(
             pycreg_key,
             key_helper=self._key_helper,
@@ -213,8 +220,8 @@ class CREGWinRegistryKey(interface.WinRegistryKey):
           WinRegistryKey: Windows Registry subkey.
         """
         for pycreg_key in self._pycreg_key.sub_keys:
-            relative_key_path = key_paths.JoinKeyPath(
-                [self._relative_key_path, pycreg_key.name]
+            relative_key_path = key_paths.AppendKeyPathSegment(
+                self._relative_key_path, pycreg_key.name
             )
             yield CREGWinRegistryKey(
                 pycreg_key,
@@ -254,9 +261,6 @@ class CREGWinRegistryKey(interface.WinRegistryKey):
 class CREGWinRegistryValue(interface.WinRegistryValue):
     """Implementation of a Windows Registry value using pycreg."""
 
-    # Note that missing-return-doc is broken for pylint 1.7.x
-    # pylint: disable=missing-return-doc
-
     def __init__(self, pycreg_value):
         """Initializes a Windows Registry value.
 
@@ -266,8 +270,6 @@ class CREGWinRegistryValue(interface.WinRegistryValue):
         super().__init__()
         self._pycreg_value = pycreg_value
 
-    # Pylint 1.7.x seems to be get confused about properties.
-    # pylint: disable=missing-return-type-doc
     @property
     def data(self):
         """bytes: value data as a byte string.
@@ -280,7 +282,7 @@ class CREGWinRegistryValue(interface.WinRegistryValue):
         except OSError as exception:
             raise errors.WinRegistryValueError(
                 (
-                    f"Unable to read data from value: {self._pycreg_value.name:s} "
+                    f"Unable to read data from value: {self._pycreg_value.name!s} "
                     f"with error: {exception!s}"
                 )
             )
@@ -327,7 +329,7 @@ class CREGWinRegistryValue(interface.WinRegistryValue):
         except (OSError, OverflowError) as exception:
             raise errors.WinRegistryValueError(
                 (
-                    f"Unable to read data from value: {self._pycreg_value.name:s} "
+                    f"Unable to read data from value: {self._pycreg_value.name!s} "
                     f"with error: {exception!s}"
                 )
             )

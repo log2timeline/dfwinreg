@@ -4,7 +4,6 @@ include utils/check_dependencies.py
 exclude .gitignore
 exclude *.pyc
 recursive-include config *
-recursive-include dfwinreg *.yaml
 recursive-exclude dfwinreg *.pyc
 recursive-include test_data *
 # The test scripts are not required in a binary distribution package they
