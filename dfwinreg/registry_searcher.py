@@ -2,11 +2,6 @@
 
 import re
 
-try:
-    import re._constants as sre_constants
-except ImportError:
-    import sre_constants  # pylint: disable=deprecated-module
-
 from dfwinreg import decorators
 from dfwinreg import glob2regex
 from dfwinreg import key_paths
@@ -25,7 +20,7 @@ class FindSpec:
               where None indicates no preference. The key path should be defined
               relative to the root of the Windows Registry. Note that the string
               will be split into segments based on the key path segment separator.
-          key_path_glob (Optional[str:list[str]]): key path glob or key path glob
+          key_path_glob (Optional[str|list[str]]): key path glob or key path glob
               segments, where None indicates no preference. The key path glob
               should be defined relative to the root of the Windows Registry. The
               default is None. Note that the string will be split into segments
@@ -49,7 +44,7 @@ class FindSpec:
         key_path_arguments = [
             argument
             for argument in (key_path, key_path_glob, key_path_regex)
-            if argument
+            if argument is not None
         ]
 
         if len(key_path_arguments) > 1:
@@ -72,9 +67,11 @@ class FindSpec:
 
         if key_path is not None:
             if isinstance(key_path, str):
-                self._key_path_segments = key_paths.SplitKeyPath(key_path)
+                self._key_path_segments = [
+                    segment.upper() for segment in key_paths.SplitKeyPath(key_path)
+                ]
             elif isinstance(key_path, list):
-                self._key_path_segments = key_path
+                self._key_path_segments = [segment.upper() for segment in key_path]
             else:
                 key_path_type = type(key_path)
                 raise TypeError(f"Unsupported key path type: {key_path_type!s}.")
@@ -115,7 +112,7 @@ class FindSpec:
                     key_path_regex, path_separator="\\\\"
                 )
             elif isinstance(key_path_regex, list):
-                self._key_path_segments = key_path_regex
+                self._key_path_segments = list(key_path_regex)
             else:
                 key_path_regex_type = type(key_path_regex)
                 raise TypeError(
@@ -159,15 +156,11 @@ class FindSpec:
 
                     try:
                         segment_name = re.compile(f"^{segment_name:s}$", flags=flags)
-                    except sre_constants.error:
+                    except re.error:
                         # TODO: set self._key_path_segments[search_depth - 1] to None ?
                         return False
 
                     self._key_path_segments[search_depth - 1] = segment_name
-
-            else:
-                segment_name = segment_name.upper()
-                self._key_path_segments[search_depth - 1] = segment_name
 
         if search_depth > 0:
             key_name = registry_key.path.rsplit("\\", maxsplit=1)[-1]
@@ -197,7 +190,7 @@ class FindSpec:
         if (
             self._key_path_segments is None
             or segment_index < 0
-            or segment_index > self._number_of_key_path_segments
+            or segment_index >= self._number_of_key_path_segments
         ):
             return False
 
@@ -211,27 +204,21 @@ class FindSpec:
 
                 try:
                     segment_name = re.compile(f"^{segment_name:s}$", flags=flags)
-                except sre_constants.error:
+                except re.error:
                     # TODO: set self._key_path_segments[segment_index] to None ?
                     return False
 
                 self._key_path_segments[segment_index] = segment_name
 
-        else:
-            segment_name = segment_name.upper()
-            self._key_path_segments[segment_index] = segment_name
-
-        if self._is_regex:
             result = bool(
                 segment_name.match(key_path_segment)
             )  # pylint: disable=no-member
             return result
 
-        result = bool(segment_name == key_path_segment.upper())
-        return result
+        return segment_name == key_path_segment.upper()
 
     def AtLastKeyPathSegment(self, segment_index):
-        """Determines if the a key path segment is the last one or greater.
+        """Determines if a key path segment is the last one or greater.
 
         Args:
           segment_index (int): index of the key path segment.
@@ -277,14 +264,11 @@ class FindSpec:
         if self._key_path_segments is None or key_path is None:
             return False
 
-        key_path_segments = key_path.split("\\")
+        key_path_segments = key_paths.SplitKeyPath(key_path)
+        if len(key_path_segments) != self._number_of_key_path_segments:
+            return False
 
-        for segment_index in range(self._number_of_key_path_segments):
-            try:
-                key_path_segment = key_path_segments[segment_index]
-            except IndexError:
-                return False
-
+        for segment_index, key_path_segment in enumerate(key_path_segments):
             if not self._CompareWithKeyPathSegment(key_path_segment, segment_index):
                 return False
 
@@ -328,13 +312,13 @@ class FindSpec:
         Returns:
           bool: True if find specification has a key path defined, False if not.
         """
-        return bool(self._key_path_segments)
+        return self._key_path_segments is not None
 
     def IsLastKeyPathSegment(self, segment_index):
-        """Determines if the a key path segment is the last one.
+        """Determines if a key path segment is the last one.
 
         Args:
-          segment_index (int): index of the key path path segment.
+          segment_index (int): index of the key path segment.
 
         Returns:
           bool: True if at maximum depth, False if not.
@@ -408,15 +392,19 @@ class WinRegistrySearcher:
         sub_find_specs = []
         for find_spec in find_specs:
             has_key_path = find_spec.HasKeyPath()
-            # Do a quick check to see if the current key path segment matches.
-            key_path_match = find_spec.CompareNameWithKeyPathSegment(
-                registry_key, segment_index
-            )
-            is_last_key_path_segment = find_spec.IsLastKeyPathSegment(segment_index)
+            if has_key_path:
+                # Do a quick check to see if the current key path segment matches.
+                key_path_match = find_spec.CompareNameWithKeyPathSegment(
+                    registry_key, segment_index
+                )
+                is_last_key_path_segment = find_spec.IsLastKeyPathSegment(segment_index)
 
-            if key_path_match and is_last_key_path_segment:
-                # Check if the full key path matches.
-                key_path_match = find_spec.CompareKeyPath(registry_key)
+                if key_path_match and is_last_key_path_segment:
+                    # Check if the full key path matches.
+                    key_path_match = find_spec.CompareKeyPath(registry_key)
+            else:
+                key_path_match = False
+                is_last_key_path_segment = False
 
             if not has_key_path or (key_path_match and is_last_key_path_segment):
                 # TODO: add support for CompareTraits.
@@ -438,7 +426,7 @@ class WinRegistrySearcher:
         """Searches for matching keys within the Windows Registry.
 
         Args:
-          find_specs (list[FindSpec]): find specifications. where None
+          find_specs (Optional[list[FindSpec]]): find specifications, where None
               will return all allocated Windows Registry keys.
 
         Yields:

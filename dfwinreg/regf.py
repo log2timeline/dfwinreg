@@ -1,5 +1,7 @@
 """Windows NT Registry (REGF) objects implementation using pyregf."""
 
+import itertools
+
 from dfdatetime import filetime as dfdatetime_filetime
 from dfdatetime import semantic_time as dfdatetime_semantic_time
 
@@ -23,8 +25,8 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         """
         super().__init__(ascii_codepage=ascii_codepage, key_path_prefix=key_path_prefix)
         self._emulate_virtual_keys = False
-        self._key_helper = REGFWinRegistryKeyHelper()
         self._file_object = None
+        self._key_helper = REGFWinRegistryKeyHelper()
         self._regf_file = pyregf.file()
         self._regf_file.set_ascii_codepage(ascii_codepage)
 
@@ -48,7 +50,11 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
             if not value or value.type not in definitions.INTEGER_VALUE_TYPES:
                 continue
 
-            control_set = value.get_data_as_integer()
+            try:
+                control_set = value.get_data_as_integer()
+            except (OSError, OverflowError):
+                continue
+
             # If the control set is 0 then we need to check the other values.
             if 0 < control_set <= 999:
                 break
@@ -59,7 +65,7 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         return self._GetKeyByPathFromFile(f"\\ControlSet{control_set:03d}")
 
     def _GetKeyByPathFromFile(self, relative_key_path):
-        """Retrieves the key for a specific path form the Windows Registry file.
+        """Retrieves the key for a specific path from the Windows Registry file.
 
         Args:
           relative_key_path (str): Windows Registry key path relative to the file.
@@ -75,25 +81,33 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
     def AddCurrentControlSetKey(self):
         """Adds a virtual current control set key.
 
+        The virtual key is not added if the Windows Registry file already contains
+        a CurrentControlSet key, so that the key stored in the file is not shadowed.
+
         Raises:
           ValueError: if the virtual key already exists.
         """
+        if self._GetKeyByPathFromFile("\\CurrentControlSet"):
+            return
+
         pyregf_key = self._GetCurrentControlSetKey()
         if pyregf_key:
             self._key_helper.AddVirtualKey("\\CurrentControlSet", pyregf_key)
             self._emulate_virtual_keys = True
 
-    def AddVirtualKey(self, relative_key_path, pyregf_key):
+    def AddVirtualKey(self, relative_key_path, pyregf_key, replace=False):
         """Adds a virtual key.
 
         Args:
           relative_key_path (str): Windows Registry key path relative to the file.
           pyregf_key (pyregf.key): pyregf key object of the key.
+          replace (Optional[bool]): True if an existing virtual key should be
+              replaced.
 
         Raises:
-          ValueError: if the virtual key already exists.
+          ValueError: if the virtual key already exists and replace is False.
         """
-        self._key_helper.AddVirtualKey(relative_key_path, pyregf_key)
+        self._key_helper.AddVirtualKey(relative_key_path, pyregf_key, replace=replace)
         self._emulate_virtual_keys = True
 
     def Close(self):
@@ -133,7 +147,7 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
 
         pyregf_key = self._GetKeyByPathFromFile(relative_key_path)
         return self._key_helper.CreateKey(
-            self._key_path_prefix, relative_key_path, pyregf_key
+            self._key_path_prefix, f"\\{relative_key_path:s}", pyregf_key
         )
 
     def GetRootKey(self):
@@ -176,7 +190,7 @@ class REGFWinRegistryKey(interface.WinRegistryKey):
           relative_key_path (Optional[str]): relative Windows Registry key path.
         """
         super().__init__(
-            key_helper=key_helper,
+            key_helper=key_helper or REGFWinRegistryKeyHelper(),
             key_path_prefix=key_path_prefix,
             relative_key_path=relative_key_path,
         )
@@ -255,8 +269,8 @@ class REGFWinRegistryKey(interface.WinRegistryKey):
             raise IndexError("Index out of bounds.")
 
         pyregf_key = self._pyregf_key.get_sub_key(index)
-        relative_key_path = key_paths.JoinKeyPath(
-            [self._relative_key_path, pyregf_key.name]
+        relative_key_path = key_paths.AppendKeyPathSegment(
+            self._relative_key_path, pyregf_key.name
         )
         return self._key_helper.CreateKey(
             self._key_path_prefix, relative_key_path, pyregf_key
@@ -275,8 +289,8 @@ class REGFWinRegistryKey(interface.WinRegistryKey):
         if not pyregf_key:
             return None
 
-        relative_key_path = key_paths.JoinKeyPath(
-            [self._relative_key_path, pyregf_key.name]
+        relative_key_path = key_paths.AppendKeyPathSegment(
+            self._relative_key_path, pyregf_key.name
         )
         return self._key_helper.CreateKey(
             self._key_path_prefix, relative_key_path, pyregf_key
@@ -291,14 +305,20 @@ class REGFWinRegistryKey(interface.WinRegistryKey):
         Returns:
           WinRegistryKey: Windows Registry subkey or None if not found.
         """
-        if key_path and "\\" not in key_path:
-            pyregf_key = self._GetPyregfSubkeyByName(key_path)
-        else:
-            pyregf_key = self._pyregf_key.get_sub_key_by_path(key_path)
+        try:
+            if key_path and "\\" not in key_path:
+                pyregf_key = self._GetPyregfSubkeyByName(key_path)
+            else:
+                pyregf_key = self._pyregf_key.get_sub_key_by_path(key_path)
+        except OSError:
+            return None
+
         if not pyregf_key:
             return None
 
-        relative_key_path = key_paths.JoinKeyPath([self._relative_key_path, key_path])
+        relative_key_path = key_paths.AppendKeyPathSegment(
+            self._relative_key_path, key_path
+        )
         return self._key_helper.CreateKey(
             self._key_path_prefix, relative_key_path, pyregf_key
         )
@@ -310,27 +330,18 @@ class REGFWinRegistryKey(interface.WinRegistryKey):
           WinRegistryKey: Windows Registry subkey.
         """
         for pyregf_key in self._pyregf_key.sub_keys:
-            relative_key_path = key_paths.JoinKeyPath(
-                [self._relative_key_path, pyregf_key.name]
+            relative_key_path = key_paths.AppendKeyPathSegment(
+                self._relative_key_path, pyregf_key.name
             )
             yield self._key_helper.CreateKey(
                 self._key_path_prefix, relative_key_path, pyregf_key
             )
 
-    def GetValues(self):
-        """Retrieves all values within the key.
-
-        Yields:
-          WinRegistryValue: Windows Registry value.
-        """
-        for pyregf_value in self._pyregf_key.values:
-            yield REGFWinRegistryValue(pyregf_value)
-
     def GetValueByName(self, name):
         """Retrieves a value by name.
 
         Args:
-          name (str): name of the value.
+          name (str): name of the value or an empty string for the default value.
 
         Returns:
           WinRegistryValue: Windows Registry value or None if not found.
@@ -341,12 +352,21 @@ class REGFWinRegistryKey(interface.WinRegistryKey):
 
         return REGFWinRegistryValue(pyregf_value)
 
+    def GetValues(self):
+        """Retrieves all values within the key.
+
+        Yields:
+          WinRegistryValue: Windows Registry value.
+        """
+        for pyregf_value in self._pyregf_key.values:
+            yield REGFWinRegistryValue(pyregf_value)
+
 
 class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
     """Implementation of a virtual Windows Registry key using pyregf.
 
-    Virtual Windows Registry key are used to handle keys that do not exist on-disk but
-    do exist at run-time, like HKEY_LOCAL_MACHINE\\System\\CurrentControlSet.
+    Virtual Windows Registry keys are used to handle keys that do not exist on-disk but
+    do exist at run-time, such as HKEY_LOCAL_MACHINE\\System\\CurrentControlSet.
     """
 
     def __init__(
@@ -373,6 +393,7 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
             relative_key_path=relative_key_path,
         )
         self._name = name
+        self._shadowed_subkeys_count = 0
         self._virtual_subkeys = []
         self._virtual_subkeys_by_name = {}
 
@@ -384,7 +405,9 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
     @property
     def number_of_subkeys(self):
         """int: number of subkeys within the key."""
-        number_of_keys = self._pyregf_key.number_of_sub_keys
+        number_of_keys = (
+            self._pyregf_key.number_of_sub_keys - self._shadowed_subkeys_count
+        )
         if self._virtual_subkeys:
             number_of_keys += len(self._virtual_subkeys)
         return number_of_keys
@@ -395,7 +418,7 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
         Args:
           name (str): name of the Windows Registry subkey.
 
-        Raises:
+        Returns:
           tuple[str, pyregf.key]: name and pyregf key object of the virtual subkey.
         """
         lookup_name = name.upper()
@@ -419,6 +442,9 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
         if lookup_name in self._virtual_subkeys_by_name:
             raise ValueError(f"Subkey: {name:s} already set")
 
+        if self._pyregf_key.get_sub_key_by_name(name) is not None:
+            self._shadowed_subkeys_count += 1
+
         self._virtual_subkeys_by_name[lookup_name] = len(self._virtual_subkeys)
         self._virtual_subkeys.append((name, subkey))
 
@@ -434,15 +460,18 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
         Raises:
           IndexError: if the index is out of bounds.
         """
-        if index >= self.number_of_subkeys:
+        if index < 0 or index >= self.number_of_subkeys:
             raise IndexError("Index out of bounds.")
 
-        if index >= self._pyregf_key.number_of_sub_keys:
-            index -= self._pyregf_key.number_of_sub_keys
+        number_of_physical_subkeys = (
+            self._pyregf_key.number_of_sub_keys - self._shadowed_subkeys_count
+        )
+        if index >= number_of_physical_subkeys:
+            index -= number_of_physical_subkeys
 
             virtual_name, virtual_subkey = self._virtual_subkeys[index]
-            relative_key_path = key_paths.JoinKeyPath(
-                [self._relative_key_path, virtual_name]
+            relative_key_path = key_paths.AppendKeyPathSegment(
+                self._relative_key_path, virtual_name
             )
             return VirtualREGFWinRegistryKey(
                 virtual_name,
@@ -452,7 +481,15 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
                 relative_key_path=relative_key_path,
             )
 
-        return super().GetSubkeyByIndex(index)
+        if not self._shadowed_subkeys_count:
+            return super().GetSubkeyByIndex(index)
+
+        physical_subkeys = (
+            subkey
+            for subkey in super().GetSubkeys()
+            if subkey.name.upper() not in self._virtual_subkeys_by_name
+        )
+        return next(itertools.islice(physical_subkeys, index, index + 1))
 
     def GetSubkeyByName(self, name):
         """Retrieves a subkey by name.
@@ -465,8 +502,8 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
         """
         virtual_name, virtual_sub_key = self._GetVirtualSubKeyByName(name)
         if virtual_sub_key:
-            relative_key_path = key_paths.JoinKeyPath(
-                [self._relative_key_path, virtual_name]
+            relative_key_path = key_paths.AppendKeyPathSegment(
+                self._relative_key_path, virtual_name
             )
             return VirtualREGFWinRegistryKey(
                 virtual_name,
@@ -487,10 +524,9 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
         Returns:
           WinRegistryKey: Windows Registry subkey or None if not found.
         """
-        if key_path and key_path[0] == "\\":
-            key_path = key_path[1:]
-
-        key_path_segments = key_path.split("\\")
+        key_path_segments = key_paths.SplitKeyPath(key_path)
+        if not key_path_segments:
+            return None
 
         virtual_name, virtual_sub_key = self._GetVirtualSubKeyByName(
             key_path_segments[0]
@@ -499,8 +535,8 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
             key_path_segments.pop(0)
 
             if not key_path_segments:
-                relative_key_path = key_paths.JoinKeyPath(
-                    [self._relative_key_path, virtual_name]
+                relative_key_path = key_paths.AppendKeyPathSegment(
+                    self._relative_key_path, virtual_name
                 )
                 return VirtualREGFWinRegistryKey(
                     virtual_name,
@@ -511,16 +547,19 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
                 )
 
             sub_key_path = "\\".join(key_path_segments)
-            pyregf_key = virtual_sub_key.get_sub_key_by_path(sub_key_path)
+            try:
+                pyregf_key = virtual_sub_key.get_sub_key_by_path(sub_key_path)
+            except OSError:
+                return None
 
-            relative_key_path = key_paths.JoinKeyPath(
-                [self._relative_key_path, key_path]
+            relative_key_path = key_paths.AppendKeyPathSegment(
+                self._relative_key_path, key_path
             )
             return self._key_helper.CreateKey(
                 self._key_path_prefix, relative_key_path, pyregf_key
             )
 
-        return super().GetSubkeyByPath(key_path)
+        return super().GetSubkeyByPath("\\".join(key_path_segments))
 
     def GetSubkeys(self):
         """Retrieves all subkeys within the key.
@@ -528,11 +567,13 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
         Yields:
           WinRegistryKey: Windows Registry subkey.
         """
-        yield from super().GetSubkeys()
+        for subkey in super().GetSubkeys():
+            if subkey.name.upper() not in self._virtual_subkeys_by_name:
+                yield subkey
 
         for virtual_name, virtual_sub_key in self._virtual_subkeys:
-            relative_key_path = key_paths.JoinKeyPath(
-                [self._relative_key_path, virtual_name]
+            relative_key_path = key_paths.AppendKeyPathSegment(
+                self._relative_key_path, virtual_name
             )
             yield VirtualREGFWinRegistryKey(
                 virtual_name,
@@ -704,20 +745,36 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
         """
         return self._subkey_name_index_cache.GetSubkeyIndexByName(pyregf_key, name)
 
-    def AddVirtualKey(self, relative_key_path, pyregf_key):
+    def AddVirtualKey(self, relative_key_path, pyregf_key, replace=False):
         """Adds a virtual key.
 
         Args:
           relative_key_path (str): Windows Registry key path relative to the file,
               with a leading key path segment separator.
           pyregf_key (pyregf.key): pyregf key object of the key.
+          replace (Optional[bool]): True if an existing virtual key should be
+              replaced.
 
         Raises:
-          ValueError: if the virtual key already exists.
+          ValueError: if the virtual key already exists and replace is False.
         """
         lookup_key_path = relative_key_path.upper()
         if lookup_key_path in self._virtual_keys_by_path:
-            raise ValueError(f"Key: {relative_key_path:s} already set")
+            if not replace:
+                raise ValueError(f"Key: {relative_key_path:s} already set")
+
+            self._virtual_keys_by_path[lookup_key_path] = (
+                relative_key_path,
+                pyregf_key,
+            )
+            parent_key_path, name = relative_key_path.rsplit("\\", maxsplit=1)
+            parent_subkeys = self._virtual_subkeys_by_parent[parent_key_path.upper()]
+            name_upper = name.upper()
+            for index, (existing_name, _) in enumerate(parent_subkeys):
+                if existing_name.upper() == name_upper:
+                    parent_subkeys[index] = (name, pyregf_key)
+                    break
+            return
 
         self._virtual_keys_by_path[lookup_key_path] = (relative_key_path, pyregf_key)
 
@@ -789,7 +846,7 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
         relative_key_path_upper = relative_key_path.upper()
         for virtual_key_path in self._virtual_keys_by_path:
             # Note that the virtual key path starts with a key path segment
-            # separator # but relative key path does not.
+            # separator but relative key path does not.
             virtual_key_path_length = len(virtual_key_path) - 1
             if relative_key_path_upper.startswith(
                 virtual_key_path[1:]
@@ -812,7 +869,7 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
             key_path_prefix=key_path_prefix,
             relative_key_path=virtual_key_path[1:],
         )
-        if not relative_sub_key_path:
+        if not relative_sub_key_path or not relative_sub_key_path.strip("\\"):
             return registry_key
 
         return registry_key.GetSubkeyByPath(relative_sub_key_path)
@@ -820,9 +877,6 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
 
 class REGFWinRegistryValue(interface.WinRegistryValue):
     """Implementation of a Windows Registry value using pyregf."""
-
-    # Note that missing-return-doc is broken for pylint 1.7.x
-    # pylint: disable=missing-return-doc
 
     def __init__(self, pyregf_value):
         """Initializes a Windows Registry value.
@@ -833,8 +887,6 @@ class REGFWinRegistryValue(interface.WinRegistryValue):
         super().__init__()
         self._pyregf_value = pyregf_value
 
-    # Pylint 1.7.x seems to be get confused about properties.
-    # pylint: disable=missing-return-type-doc
     @property
     def data(self):
         """bytes: value data as a byte string.
@@ -847,7 +899,7 @@ class REGFWinRegistryValue(interface.WinRegistryValue):
         except OSError as exception:
             raise errors.WinRegistryValueError(
                 (
-                    f"Unable to read data from value: {self._pyregf_value.name:s} "
+                    f"Unable to read data from value: {self._pyregf_value.name!s} "
                     f"with error: {exception!s}"
                 )
             )
@@ -894,7 +946,7 @@ class REGFWinRegistryValue(interface.WinRegistryValue):
         except (OSError, OverflowError) as exception:
             raise errors.WinRegistryValueError(
                 (
-                    f"Unable to read data from value: {self._pyregf_value.name:s} "
+                    f"Unable to read data from value: {self._pyregf_value.name!s} "
                     f"with error: {exception!s}"
                 )
             )

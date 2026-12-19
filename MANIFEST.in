@@ -4,7 +4,6 @@ include utils/check_dependencies.py
 exclude .gitignore
 exclude *.pyc
 recursive-include config *
-recursive-include dfwinreg *.yaml
 recursive-exclude dfwinreg *.pyc
 # Do not include the test data otherwise the sdist will be too large for PyPI.
 recursive-exclude test_data *

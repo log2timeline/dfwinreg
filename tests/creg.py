@@ -3,9 +3,9 @@
 
 import unittest
 
+from dfwinreg import creg
 from dfwinreg import definitions
 from dfwinreg import errors
-from dfwinreg import creg
 
 from tests import test_lib
 
@@ -35,6 +35,14 @@ class FakePyCREGKey:
           pycreg.key: sub key, which will be None for testing.
         """
         return None
+
+    def get_sub_key_by_path(self, key_path):
+        """Raises OSError when retrieving a sub key by path.
+
+        Raises:
+          OSError: always, for testing.
+        """
+        raise OSError("raised for testing purposes.")
 
 
 class FakePyCREGValue:
@@ -322,6 +330,10 @@ class CREGWinRegistryKeyTest(test_lib.BaseTestCase):
                 key_path = "Software\\Bogus"
                 sub_registry_key = registry_key.GetSubkeyByPath(key_path)
                 self.assertIsNone(sub_registry_key)
+
+                # OSError from pycreg must return None.
+                failing_key = creg.CREGWinRegistryKey(FakePyCREGKey())
+                self.assertIsNone(failing_key.GetSubkeyByPath("Software"))
 
             finally:
                 registry_file.Close()
@@ -1023,60 +1035,13 @@ class CREGWinRegistryValueTest(test_lib.BaseTestCase):
                 with self.assertRaises(errors.WinRegistryValueError):
                     _ = registry_value.data
 
+                # Nameless (default) value raising OSError must not raise TypeError.
+                registry_value._pycreg_value = FakePyCREGValue(name=None)
+                with self.assertRaises(errors.WinRegistryValueError):
+                    _ = registry_value.data
+
             finally:
                 registry_file.Close()
-
-    def testGetDataAsObjectReadsTypeOnce(self):
-        """Tests GetDataAsObject reads the value type once."""
-
-        class CountingValue:
-            """Fake pycreg value that counts reads of the type."""
-
-            # pylint: disable=invalid-name
-
-            name = "Test"
-
-            def __init__(self, value_type):
-                """Initializes a counting fake value."""
-                super().__init__()
-                self._value_type = value_type
-                self.type_reads = 0
-
-            @property
-            def type(self):
-                """str: value type."""
-                self.type_reads += 1
-                return self._value_type
-
-            def get_data_as_integer(self):
-                """Retrieves the data as an integer."""
-                return 1
-
-            def get_data_as_multi_string(self):
-                """Retrieves the data as a multi string."""
-                return ["a"]
-
-            def get_data_as_string(self):
-                """Retrieves the data as a string."""
-                return "a"
-
-            @property
-            def data(self):
-                """bytes: value data."""
-                return b"a"
-
-        expected_values = (
-            ("REG_SZ", "a"),
-            ("REG_DWORD", 1),
-            ("REG_MULTI_SZ", ["a"]),
-            ("REG_BINARY", b"a"),
-        )
-        for value_type, expected_data in expected_values:
-            fake_value = CountingValue(getattr(definitions, value_type))
-            registry_value = creg.CREGWinRegistryValue(fake_value)
-
-            self.assertEqual(registry_value.GetDataAsObject(), expected_data)
-            self.assertEqual(fake_value.type_reads, 1)
 
     def testGetDataAsObject(self):
         """Tests the GetDataAsObject function."""
@@ -1114,8 +1079,64 @@ class CREGWinRegistryValueTest(test_lib.BaseTestCase):
                 with self.assertRaises(errors.WinRegistryValueError):
                     registry_value.GetDataAsObject()
 
+                registry_value._pycreg_value = FakePyCREGValue(name=None)
+                with self.assertRaises(errors.WinRegistryValueError):
+                    registry_value.GetDataAsObject()
+
             finally:
                 registry_file.Close()
+
+    def testGetDataAsObjectReadsTypeOnce(self):
+        """Tests GetDataAsObject reads the value type once."""
+
+        class CountingValue:
+            """Fake pycreg value that counts reads of the type."""
+
+            # pylint: disable=invalid-name
+
+            name = "Test"
+
+            def __init__(self, value_type):
+                """Initializes a counting fake value."""
+                super().__init__()
+                self._value_type = value_type
+                self.type_reads = 0
+
+            @property
+            def data(self):
+                """bytes: value data."""
+                return b"a"
+
+            @property
+            def type(self):
+                """int: value type."""
+                self.type_reads += 1
+                return self._value_type
+
+            def get_data_as_integer(self):
+                """Retrieves the data as an integer."""
+                return 1
+
+            def get_data_as_multi_string(self):
+                """Retrieves the data as a multi string."""
+                return ["a"]
+
+            def get_data_as_string(self):
+                """Retrieves the data as a string."""
+                return "a"
+
+        expected_values = (
+            ("REG_SZ", "a"),
+            ("REG_DWORD", 1),
+            ("REG_MULTI_SZ", ["a"]),
+            ("REG_BINARY", b"a"),
+        )
+        for value_type, expected_data in expected_values:
+            fake_value = CountingValue(getattr(definitions, value_type))
+            registry_value = creg.CREGWinRegistryValue(fake_value)
+
+            self.assertEqual(registry_value.GetDataAsObject(), expected_data)
+            self.assertEqual(fake_value.type_reads, 1)
 
 
 if __name__ == "__main__":
