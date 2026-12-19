@@ -74,6 +74,11 @@ class FindSpecTest(test_lib.BaseTestCase):
                 key_path_glob="HKEY_CURRENT_USER\\*\\Microsoft",
             )
 
+        with self.assertRaises(ValueError):
+            registry_searcher.FindSpec(
+                key_path="", key_path_glob="HKEY_CURRENT_USER\\*"
+            )
+
     def testCheckKeyPath(self):
         """Tests the _CheckKeyPath function."""
         find_spec = registry_searcher.FindSpec(
@@ -117,6 +122,14 @@ class FindSpecTest(test_lib.BaseTestCase):
         result = find_spec._CheckKeyPath(registry_key, 3)
         self.assertTrue(result)
 
+        # Test find specification with non-matching regular expression.
+        find_spec = registry_searcher.FindSpec(
+            key_path_regex=["HKEY_CURRENT_USER", "Software", "Bogus"]
+        )
+
+        result = find_spec._CheckKeyPath(registry_key, 3)
+        self.assertFalse(result)
+
         # Test find specification without key_path_segments.
         find_spec._key_path_segments = None
         result = find_spec._CheckKeyPath(registry_key, 3)
@@ -137,7 +150,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertFalse(result)
 
     def testCompareWithKeyPathSegment(self):
-        """Test the _CompareWithKeyPathSegment function."""
+        """Tests the _CompareWithKeyPathSegment function."""
         find_spec = registry_searcher.FindSpec(
             key_path="HKEY_CURRENT_USER\\Software\\Microsoft"
         )
@@ -155,6 +168,15 @@ class FindSpecTest(test_lib.BaseTestCase):
         result = find_spec._CompareWithKeyPathSegment("Microsoft", 2)
         self.assertFalse(result)
 
+        # Out-of-range segment index (equal to segment count) must return False.
+        result = find_spec._CompareWithKeyPathSegment("Microsoft", 3)
+        self.assertFalse(result)
+
+        # Empty key path must not raise IndexError.
+        find_spec = registry_searcher.FindSpec(key_path="\\")
+        result = find_spec._CompareWithKeyPathSegment("Microsoft", 0)
+        self.assertFalse(result)
+
         # Test with invalid find specification.
         find_spec = registry_searcher.FindSpec(
             key_path_regex=["HKEY_CURRENT_USER", "Software", "Mi(rosoft"]
@@ -164,7 +186,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertFalse(result)
 
     def testAtLastKeyPathSegment(self):
-        """Test the AtLastKeyPathSegment function."""
+        """Tests the AtLastKeyPathSegment function."""
         find_spec = registry_searcher.FindSpec()
 
         result = find_spec.AtLastKeyPathSegment(2)
@@ -196,7 +218,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertTrue(result)
 
     def testCompareKeyPath(self):
-        """Test the CompareKeyPath function."""
+        """Tests the CompareKeyPath function."""
         registry_key = fake.FakeWinRegistryKey(
             "Microsoft",
             key_path_prefix="HKEY_CURRENT_USER\\Software",
@@ -217,8 +239,37 @@ class FindSpecTest(test_lib.BaseTestCase):
         result = find_spec.CompareKeyPath(registry_key)
         self.assertFalse(result)
 
+        # Test find specification without key path.
+        find_spec = registry_searcher.FindSpec()
+
+        result = find_spec.CompareKeyPath(registry_key)
+        self.assertFalse(result)
+
+        # Test find specification with more segments than the key path.
+        find_spec = registry_searcher.FindSpec(
+            key_path="HKEY_CURRENT_USER\\Software\\Microsoft\\Subkey"
+        )
+
+        result = find_spec.CompareKeyPath(registry_key)
+        self.assertFalse(result)
+
+        # Test find specification with fewer segments than the key path.
+        find_spec = registry_searcher.FindSpec(key_path="HKEY_CURRENT_USER\\Software")
+
+        result = find_spec.CompareKeyPath(registry_key)
+        self.assertFalse(result)
+
+        # Test with a leading-backslash key path (standalone hive).
+        unprefixed_key = fake.FakeWinRegistryKey(
+            "Microsoft",
+            key_path_prefix="",
+            relative_key_path="\\Software\\Microsoft",
+        )
+        find_spec = registry_searcher.FindSpec(key_path="\\Software\\Microsoft")
+        self.assertTrue(find_spec.CompareKeyPath(unprefixed_key))
+
     def testCompareNameWithKeyPathSegment(self):
-        """Test the CompareNameWithKeyPathSegment function."""
+        """Tests the CompareNameWithKeyPathSegment function."""
         registry_key = fake.FakeWinRegistryKey(
             "Microsoft",
             key_path_prefix="HKEY_CURRENT_USER\\Software",
@@ -243,7 +294,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertFalse(result)
 
     def testCompareValueName(self):
-        """Test the CompareValueName function."""
+        """Tests the CompareValueName function."""
         registry_key = fake.FakeWinRegistryKey(
             "Microsoft",
             key_path_prefix="HKEY_CURRENT_USER\\Software",
@@ -272,7 +323,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertFalse(result)
 
     def testHasKeyPath(self):
-        """Test the HasKeyPath function."""
+        """Tests the HasKeyPath function."""
         find_spec = registry_searcher.FindSpec()
 
         result = find_spec.HasKeyPath()
@@ -286,7 +337,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertTrue(result)
 
     def testIsLastKeyPathSegment(self):
-        """Test the IsLastKeyPathSegment function."""
+        """Tests the IsLastKeyPathSegment function."""
         find_spec = registry_searcher.FindSpec(
             key_path="HKEY_CURRENT_USER\\Software\\Microsoft"
         )
@@ -444,10 +495,9 @@ class WinRegistrySearcherTest(test_lib.BaseTestCase):
         key_paths = list(searcher.Find(find_specs=[find_spec]))
         self.assertEqual(key_paths, expected_key_paths)
 
-        # Test with key path regular expression.
-        find_spec = registry_searcher.FindSpec(
-            key_path_regex=["HKEY_LOCAL_MACHINE", "System", "ControlSet001", ".*"]
-        )
+        # Test with key path regular expression (must not mutate caller's list).
+        regex_segments = ["HKEY_LOCAL_MACHINE", "System", "ControlSet001", ".*"]
+        find_spec = registry_searcher.FindSpec(key_path_regex=regex_segments)
 
         expected_key_paths = [
             "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control",
@@ -458,6 +508,13 @@ class WinRegistrySearcherTest(test_lib.BaseTestCase):
         ]
         key_paths = list(searcher.Find(find_specs=[find_spec]))
         self.assertEqual(key_paths, expected_key_paths)
+        self.assertEqual(
+            regex_segments, ["HKEY_LOCAL_MACHINE", "System", "ControlSet001", ".*"]
+        )
+
+        # Empty/root key path must not yield all root keys.
+        find_spec = registry_searcher.FindSpec(key_path="\\")
+        self.assertEqual(list(searcher.Find(find_specs=[find_spec])), [])
 
         # Test with CurrentControlSet.
         find_spec = registry_searcher.FindSpec(
