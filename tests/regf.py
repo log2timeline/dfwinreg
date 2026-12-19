@@ -113,6 +113,7 @@ class FakeNamedPyREGFKey:
           sub_key_names (Optional[list[str]]): names of the sub keys.
         """
         super().__init__()
+        self.by_index_calls = 0
         self.by_name_calls = 0
         self.name = name
         self.offset = offset
@@ -135,6 +136,7 @@ class FakeNamedPyREGFKey:
         Returns:
           FakeNamedPyREGFKey: sub key.
         """
+        self.by_index_calls += 1
         return self.sub_keys[sub_key_index]
 
     def get_sub_key_by_name(self, name):
@@ -749,6 +751,79 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
             self.assertIsNotNone(registry_key.GetSubkeyByName("key9"))
             self.assertLessEqual(
                 key_helper._subkey_name_index_cache._subkey_name_indexes_size, 25
+            )
+
+    def testGetSubkeyByNameIndexBounds(self):
+        """Tests that the subkey name index skips small and oversized keys."""
+        # pylint: disable=invalid-name
+        key_helper = regf.REGFWinRegistryKeyHelper()
+        name_index_cache = key_helper._subkey_name_index_cache
+        setattr(name_index_cache, "_MAXIMUM_SUBKEY_INDEX_NAMES", 25)
+
+        # Keys with few sub keys are not tracked nor indexed.
+        pyregf_key = FakeNamedPyREGFKey(100, "Small", ["A", "B"])
+        registry_key = regf.REGFWinRegistryKey(pyregf_key, key_helper=key_helper)
+        for _ in range(5):
+            self.assertIsNotNone(registry_key.GetSubkeyByName("a"))
+        self.assertEqual(pyregf_key.by_name_calls, 5)
+        self.assertEqual(pyregf_key.by_index_calls, 0)
+        self.assertEqual(len(name_index_cache._subkey_lookup_counts), 0)
+        self.assertEqual(len(name_index_cache._subkey_name_indexes), 0)
+
+        # Keys for which the number of sub keys cannot be determined are not
+        # tracked nor indexed.
+        class FakeErrorPyREGFKey(FakeNamedPyREGFKey):
+            """Fake pyregf key that fails to determine the number of sub keys."""
+
+            # pylint: disable=missing-raises-doc
+
+            @property
+            def number_of_sub_keys(self):
+                """int: number of sub keys."""
+                raise OSError("raised for testing purposes.")
+
+        pyregf_key = FakeErrorPyREGFKey(200, "Error")
+        self.assertEqual(
+            name_index_cache.GetSubkeyIndexByName(pyregf_key, "a"), (False, None)
+        )
+        self.assertEqual(len(name_index_cache._subkey_lookup_counts), 0)
+        self.assertEqual(len(name_index_cache._subkey_name_indexes), 0)
+
+        # Index a wide key.
+        names = [f"Key{index:d}" for index in range(10)]
+        wide_pyregf_key = FakeNamedPyREGFKey(1000, "Wide", names)
+        registry_key = regf.REGFWinRegistryKey(wide_pyregf_key, key_helper=key_helper)
+        for _ in range(5):
+            self.assertIsNotNone(registry_key.GetSubkeyByName("key9"))
+        self.assertEqual(len(name_index_cache._subkey_name_indexes), 1)
+        self.assertEqual(name_index_cache._subkey_name_indexes_size, 10)
+
+        # Keys with more sub keys than the maximum are not scanned, tracked nor
+        # indexed, and do not clear the indexes of other keys.
+        names = [f"Key{index:d}" for index in range(30)]
+        pyregf_key = FakeNamedPyREGFKey(2000, "Oversized", names)
+        registry_key = regf.REGFWinRegistryKey(pyregf_key, key_helper=key_helper)
+        for _ in range(5):
+            self.assertIsNotNone(registry_key.GetSubkeyByName("key29"))
+        self.assertEqual(pyregf_key.by_name_calls, 5)
+        self.assertEqual(pyregf_key.by_index_calls, 0)
+        self.assertEqual(len(name_index_cache._subkey_lookup_counts), 0)
+        self.assertEqual(list(name_index_cache._subkey_name_indexes), [1000])
+        self.assertEqual(name_index_cache._subkey_name_indexes_size, 10)
+
+        # Keys that cannot be indexed count toward the size of the indexes.
+        key_helper.ClearCaches()
+        names = [f"Key{index:d}" for index in range(10)] + ["K\u00e9y"]
+        for offset in range(3000, 3000 + 30 * 100, 100):
+            pyregf_key = FakeNamedPyREGFKey(offset, "Unicode", names)
+            registry_key = regf.REGFWinRegistryKey(pyregf_key, key_helper=key_helper)
+            for _ in range(3):
+                self.assertIsNotNone(registry_key.GetSubkeyByName("key1"))
+
+            self.assertLessEqual(name_index_cache._subkey_name_indexes_size, 25)
+            self.assertEqual(
+                len(name_index_cache._subkey_name_indexes),
+                name_index_cache._subkey_name_indexes_size,
             )
 
     def testGetSubkeyByNameIndexFile(self):

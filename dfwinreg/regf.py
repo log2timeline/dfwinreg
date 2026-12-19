@@ -640,12 +640,15 @@ class REGFSubkeyNameIndexCache:
               key cannot be indexed safely, for example because it has non-ASCII
               subkey names for which case folding of pyregf and Python could differ.
         """
-        number_of_subkeys = pyregf_key.number_of_sub_keys
-        if number_of_subkeys < self._SUBKEY_INDEX_MINIMUM_SUBKEYS:
-            return self._NOT_INDEXED
-
         subkey_name_index = {}
         try:
+            number_of_subkeys = pyregf_key.number_of_sub_keys
+            if (
+                number_of_subkeys < self._SUBKEY_INDEX_MINIMUM_SUBKEYS
+                or number_of_subkeys > self._MAXIMUM_SUBKEY_INDEX_NAMES
+            ):
+                return self._NOT_INDEXED
+
             for subkey_index in range(number_of_subkeys):
                 name = pyregf_key.get_sub_key(subkey_index).name
                 if not name or not self._IsASCII(name):
@@ -667,7 +670,8 @@ class REGFSubkeyNameIndexCache:
     def GetSubkeyIndexByName(self, pyregf_key, name):
         """Retrieves the index of a subkey by name using a lazily built name index.
 
-        The name index of a key is built after a number of lookups by name.
+        The name index of a key is built after a number of lookups by name. Keys
+        with too few or too many subkeys are never indexed and are not tracked.
 
         Args:
           pyregf_key (pyregf.key): pyregf key object.
@@ -680,6 +684,17 @@ class REGFSubkeyNameIndexCache:
         """
         offset = getattr(pyregf_key, "offset", None)
         if offset is None or not name or not self._IsASCII(name):
+            return False, None
+
+        try:
+            number_of_subkeys = pyregf_key.number_of_sub_keys
+        except (AttributeError, OSError):
+            return False, None
+
+        if (
+            number_of_subkeys < self._SUBKEY_INDEX_MINIMUM_SUBKEYS
+            or number_of_subkeys > self._MAXIMUM_SUBKEY_INDEX_NAMES
+        ):
             return False, None
 
         name_index = self._subkey_name_indexes.get(offset)
@@ -696,19 +711,22 @@ class REGFSubkeyNameIndexCache:
             self._subkey_lookup_counts.pop(offset, None)
 
             name_index = self._BuildSubkeyNameIndex(pyregf_key)
-            if name_index is not self._NOT_INDEXED:
-                if (
-                    self._subkey_name_indexes_size + len(name_index)
-                    > self._MAXIMUM_SUBKEY_INDEX_NAMES
-                ):
-                    self._subkey_name_indexes.clear()
-                    self._subkey_name_indexes_size = 0
 
-                if len(name_index) <= self._MAXIMUM_SUBKEY_INDEX_NAMES:
-                    self._subkey_name_indexes_size += len(name_index)
-                else:
-                    name_index = self._NOT_INDEXED
+            # Note that a key that cannot be indexed is counted as 1 name, so that
+            # the number of stored entries is bounded as well.
+            if name_index is self._NOT_INDEXED:
+                name_index_size = 1
+            else:
+                name_index_size = len(name_index)
 
+            if (
+                self._subkey_name_indexes_size + name_index_size
+                > self._MAXIMUM_SUBKEY_INDEX_NAMES
+            ):
+                self._subkey_name_indexes.clear()
+                self._subkey_name_indexes_size = 0
+
+            self._subkey_name_indexes_size += name_index_size
             self._subkey_name_indexes[offset] = name_index
 
         if name_index is self._NOT_INDEXED:
