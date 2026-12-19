@@ -3,11 +3,41 @@
 
 import unittest
 
+from dfwinreg import fake
 from dfwinreg import registry
 from dfwinreg import virtual
 
 from tests import registry as test_registry
 from tests import test_lib
+
+
+class TestCorruptedWinRegistryKey(fake.FakeWinRegistryKey):
+    """Corrupted Windows Registry key for testing."""
+
+    @property
+    def is_corrupted(self):
+        """bool: True if the Windows Registry key is corrupted."""
+        return True
+
+
+class CorruptedWinRegistry:
+    """Windows Registry for testing that contains a corrupted key."""
+
+    # pylint: disable=redundant-returns-doc,unused-argument
+
+    def GetKeyByPath(self, key_path):
+        """Retrieves the key for a specific path.
+
+        Args:
+          key_path (str): Windows Registry key path.
+
+        Returns:
+          WinRegistryKey: Windows Registry key or None if not available.
+        """
+        if key_path != "\\CorruptedKey":
+            return None
+
+        return TestCorruptedWinRegistryKey("CorruptedKey", relative_key_path=key_path)
 
 
 class TestWinRegistry:
@@ -139,6 +169,44 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         virtual_key = win_registry.GetKeyByPath("\\VirtualKey")
         self.assertIsNotNone(virtual_key)
         self.assertIsNone(virtual_key.class_name)
+
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        win_registry = CorruptedWinRegistry()
+
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "CorruptedKey", registry=win_registry, relative_key_path="\\CorruptedKey"
+        )
+        self.assertTrue(virtual_key.is_corrupted)
+
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "Bogus", registry=win_registry, relative_key_path="\\Bogus"
+        )
+        self.assertFalse(virtual_key.is_corrupted)
+
+        win_registry = TestWinRegistry()
+
+        virtual_key = win_registry.GetKeyByPath("\\VirtualKey")
+        self.assertIsNotNone(virtual_key)
+        self.assertFalse(virtual_key.is_corrupted)
+
+    def testIsCorruptedWithMappedRegistry(self):
+        """Tests the is_corrupted property with a mapped Windows Registry file."""
+        test_path = self._GetTestFilePath(["NTUSER.DAT"])
+        self._SkipIfPathNotExists(test_path)
+
+        win_registry = registry.WinRegistry(
+            registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
+        )
+        win_registry.OpenAndMapFile(test_path)
+
+        mapped_key = win_registry.GetKeyByPath("HKEY_CURRENT_USER")
+        self.assertIsNotNone(mapped_key)
+
+        root_key = win_registry.GetRootKey()
+        virtual_key = root_key.GetSubkeyByName("HKEY_CURRENT_USER")
+        self.assertIsNotNone(virtual_key)
+        self.assertEqual(virtual_key.is_corrupted, mapped_key.is_corrupted)
 
     def testLastWrittenTime(self):
         """Tests the last_written_time property."""

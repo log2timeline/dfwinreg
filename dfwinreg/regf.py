@@ -33,8 +33,7 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
     @property
     def is_corrupted(self):
         """bool: True if the Windows Registry file is corrupted."""
-        # Older versions of pyregf do not support the corrupted attribute.
-        return bool(getattr(self._regf_file, "corrupted", False))
+        return self._regf_file.corrupted
 
     def _GetCurrentControlSetKey(self):
         """Retrieves the current control set key.
@@ -208,8 +207,7 @@ class REGFWinRegistryKey(interface.WinRegistryKey):
     @property
     def is_corrupted(self):
         """bool: True if the Windows Registry key is corrupted."""
-        # Older versions of pyregf do not support the corrupted attribute.
-        return bool(getattr(self._pyregf_key, "corrupted", False))
+        return self._pyregf_key.corrupted
 
     @property
     def last_written_time(self):
@@ -744,8 +742,7 @@ class REGFWinRegistryValue(interface.WinRegistryValue):
     @property
     def is_corrupted(self):
         """bool: True if the Windows Registry value is corrupted."""
-        # Older versions of pyregf do not support the corrupted attribute.
-        return bool(getattr(self._pyregf_value, "corrupted", False))
+        return self._pyregf_value.corrupted
 
     @property
     def name(self):

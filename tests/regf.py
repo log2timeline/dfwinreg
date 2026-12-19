@@ -13,18 +13,15 @@ from tests import test_lib
 class FakePyREGFKey:
     """Fake pyregf key for testing."""
 
-    def __init__(self, corrupted=None):
+    def __init__(self, corrupted=False):
         """Initializes a fake pyregf key.
 
         Args:
-          corrupted (Optional[bool]): value of the corrupted attribute, where None
-              indicates the attribute is not available.
+          corrupted (Optional[bool]): True if the key is corrupted.
         """
         super().__init__()
+        self.corrupted = corrupted
         self.number_of_sub_keys = 1
-
-        if corrupted is not None:
-            self.corrupted = corrupted
 
     # pylint: disable=invalid-name,redundant-returns-doc,unused-argument
 
@@ -61,6 +58,23 @@ class FakePyREGFKey:
         raise OSError("raised for testing purposes.")
 
 
+class FakePyREGFFile:
+    """Fake pyregf file for testing.
+
+    Attributes:
+      corrupted (bool): True if the file is corrupted.
+    """
+
+    def __init__(self, corrupted=False):
+        """Initializes a fake pyregf file.
+
+        Args:
+          corrupted (Optional[bool]): True if the file is corrupted.
+        """
+        super().__init__()
+        self.corrupted = corrupted
+
+
 class TestREGFWinRegistryFileWithCurrentControlSet(regf.REGFWinRegistryFile):
     """REGF Windows Registry file that contains a CurrentControlSet key."""
 
@@ -83,25 +97,23 @@ class FakePyREGFValue:
     """Fake pyregf value for testing.
 
     Attributes:
+      corrupted (bool): True if the value is corrupted.
       name (str): name of the value.
       type (str): value type.
     """
 
-    def __init__(self, name="Test", value_type="REG_SZ", corrupted=None):
+    def __init__(self, name="Test", value_type="REG_SZ", corrupted=False):
         """Initializes a fake pyregf value.
 
         Args:
           name (Optional[str]): name of the value.
           value_type (Optional[str]): value type.
-          corrupted (Optional[bool]): value of the corrupted attribute, where None
-              indicates the attribute is not available.
+          corrupted (Optional[bool]): True if the value is corrupted.
         """
         super().__init__()
+        self.corrupted = corrupted
         self.name = name
         self.type = value_type
-
-        if corrupted is not None:
-            self.corrupted = corrupted
 
     # pylint: disable=missing-raises-doc
 
@@ -304,6 +316,13 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
 
     def testIsCorrupted(self):
         """Tests the is_corrupted property."""
+        registry_file = regf.REGFWinRegistryFile()
+        registry_file._regf_file = FakePyREGFFile()
+        self.assertFalse(registry_file.is_corrupted)
+
+        registry_file._regf_file = FakePyREGFFile(corrupted=True)
+        self.assertTrue(registry_file.is_corrupted)
+
         registry_file = regf.REGFWinRegistryFile()
         self.assertFalse(registry_file.is_corrupted)
 
@@ -554,9 +573,6 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
     def testIsCorrupted(self):
         """Tests the is_corrupted property."""
         registry_key = regf.REGFWinRegistryKey(FakePyREGFKey())
-        self.assertFalse(registry_key.is_corrupted)
-
-        registry_key = regf.REGFWinRegistryKey(FakePyREGFKey(corrupted=False))
         self.assertFalse(registry_key.is_corrupted)
 
         registry_key = regf.REGFWinRegistryKey(FakePyREGFKey(corrupted=True))
@@ -1120,9 +1136,6 @@ class REGFWinRegistryValueTest(test_lib.BaseTestCase):
     def testIsCorrupted(self):
         """Tests the is_corrupted property."""
         registry_value = regf.REGFWinRegistryValue(FakePyREGFValue())
-        self.assertFalse(registry_value.is_corrupted)
-
-        registry_value = regf.REGFWinRegistryValue(FakePyREGFValue(corrupted=False))
         self.assertFalse(registry_value.is_corrupted)
 
         registry_value = regf.REGFWinRegistryValue(FakePyREGFValue(corrupted=True))
