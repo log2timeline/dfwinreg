@@ -22,8 +22,9 @@ class CREGWinRegistryFile(interface.WinRegistryFile):
         """
         super().__init__(ascii_codepage=ascii_codepage, key_path_prefix=key_path_prefix)
         self._creg_file = pycreg.file()
-        self._creg_file.set_ascii_codepage(ascii_codepage)
         self._file_object = None
+
+        self._creg_file.set_ascii_codepage(ascii_codepage)
 
     def Close(self):
         """Closes the Windows Registry file."""
