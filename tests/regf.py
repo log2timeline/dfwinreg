@@ -53,6 +53,58 @@ class FakePyREGFKey:
         raise OSError("raised for testing purposes.")
 
 
+class FakePyREGFFile:
+    """Fake pyregf file for testing.
+
+    Attributes:
+      key_paths (list[str]): key paths passed to get_key_by_path.
+    """
+
+    def __init__(self, keys):
+        """Initializes a fake pyregf file.
+
+        Args:
+          keys (dict[str, object]): pyregf keys per key path.
+        """
+        super().__init__()
+        self._keys = {
+            self._GetComparableKeyPath(key_path): pyregf_key
+            for key_path, pyregf_key in keys.items()
+        }
+        self.key_paths = []
+
+    def _GetComparableKeyPath(self, key_path):
+        """Retrieves a key path that can be compared case-insensitively.
+
+        Similar to libregf, every character is upper-cased individually, so
+        that for example "ß" is not mapped to "SS".
+
+        Args:
+          key_path (str): key path.
+
+        Returns:
+          str: comparable key path.
+        """
+        return "".join(
+            character.upper() if len(character.upper()) == 1 else character
+            for character in key_path
+        )
+
+    # pylint: disable=invalid-name
+
+    def get_key_by_path(self, key_path):
+        """Retrieves a key by path.
+
+        Args:
+          key_path (str): key path.
+
+        Returns:
+          object: pyregf key or None if not available.
+        """
+        self.key_paths.append(key_path)
+        return self._keys.get(self._GetComparableKeyPath(key_path), None)
+
+
 class TestREGFWinRegistryFileWithCurrentControlSet(regf.REGFWinRegistryFile):
     """REGF Windows Registry file that contains a CurrentControlSet key."""
 
@@ -229,6 +281,30 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
                 registry_file._regf_file = real_regf_file
                 registry_file.Close()
                 self.assertEqual(len(registry_file._pyregf_key_cache), 0)
+
+    def testGetKeyByPathFromFileCacheNonASCII(self):
+        """Tests the _GetKeyByPathFromFile function caching of non-ASCII paths."""
+        pyregf_key = FakePyREGFKey()
+
+        # Look up the missing ASCII key path first.
+        registry_file = regf.REGFWinRegistryFile()
+        registry_file._regf_file = FakePyREGFFile({"\\Straße": pyregf_key})
+
+        self.assertIsNone(registry_file._GetKeyByPathFromFile("\\STRASSE"))
+        self.assertIs(registry_file._GetKeyByPathFromFile("\\Straße"), pyregf_key)
+        self.assertEqual(len(registry_file._pyregf_key_cache), 2)
+
+        # Repeated lookups of the same non-ASCII key path are cached.
+        self.assertIs(registry_file._GetKeyByPathFromFile("\\Straße"), pyregf_key)
+        self.assertEqual(registry_file._regf_file.key_paths, ["\\STRASSE", "\\Straße"])
+
+        # Look up the non-ASCII key path first.
+        registry_file = regf.REGFWinRegistryFile()
+        registry_file._regf_file = FakePyREGFFile({"\\Straße": pyregf_key})
+
+        self.assertIs(registry_file._GetKeyByPathFromFile("\\Straße"), pyregf_key)
+        self.assertIsNone(registry_file._GetKeyByPathFromFile("\\STRASSE"))
+        self.assertEqual(len(registry_file._pyregf_key_cache), 2)
 
     def testGetCurrentControlSetKey(self):
         """Tests the _GetCurrentControlSetKey function."""

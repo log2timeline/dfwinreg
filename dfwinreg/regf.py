@@ -77,7 +77,16 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         Returns:
           pyregf.key: Windows Registry key or None if not available.
         """
-        lookup_key_path = relative_key_path.upper()
+        # Note that str.upper() applies full Unicode case mapping, for example
+        # "ß" is mapped to "SS", whereas libregf compares key names one character
+        # at a time. Hence only ASCII key paths are upper-cased, which ensures
+        # that a non-ASCII key path cannot collide with an ASCII key path.
+        lookup_key_path = (
+            relative_key_path.upper()
+            if relative_key_path.isascii()
+            else relative_key_path
+        )
+
         # Note that a key path that does not exist is cached as None.
         if lookup_key_path in self._pyregf_key_cache:
             return self._pyregf_key_cache[lookup_key_path]
