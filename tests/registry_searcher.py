@@ -122,6 +122,11 @@ class FindSpecTest(test_lib.BaseTestCase):
         result = find_spec._CheckKeyPath(registry_key, 3)
         self.assertTrue(result)
 
+        # The key path segments are not replaced by compiled regular expressions.
+        self.assertEqual(
+            find_spec._key_path_segments, ["HKEY_CURRENT_USER", "Software", "Microsoft"]
+        )
+
         # Test find specification with non-matching regular expression.
         find_spec = registry_searcher.FindSpec(
             key_path_regex=["HKEY_CURRENT_USER", "Software", "Bogus"]
@@ -149,6 +154,13 @@ class FindSpecTest(test_lib.BaseTestCase):
         result = find_spec._CheckKeyPath(registry_key, 3)
         self.assertFalse(result)
 
+        # The key path segments are not modified and the invalid regular
+        # expression is cached as None.
+        self.assertEqual(
+            find_spec._key_path_segments, ["HKEY_CURRENT_USER", "Software", "Mi(rosoft"]
+        )
+        self.assertIsNone(find_spec._compiled_key_path_segments[2])
+
     def testCompareWithKeyPathSegment(self):
         """Tests the _CompareWithKeyPathSegment function."""
         find_spec = registry_searcher.FindSpec(
@@ -175,6 +187,23 @@ class FindSpecTest(test_lib.BaseTestCase):
         # Empty key path must not raise IndexError.
         find_spec = registry_searcher.FindSpec(key_path="\\")
         result = find_spec._CompareWithKeyPathSegment("Microsoft", 0)
+        self.assertFalse(result)
+
+        for key_path in ("", []):
+            find_spec = registry_searcher.FindSpec(key_path=key_path)
+            result = find_spec._CompareWithKeyPathSegment("", 0)
+            self.assertFalse(result)
+
+        find_spec = registry_searcher.FindSpec(key_path_regex=[])
+        result = find_spec._CompareWithKeyPathSegment("", 0)
+        self.assertFalse(result)
+
+        # Out-of-range segment index of a regular expression find specification
+        # must return False.
+        find_spec = registry_searcher.FindSpec(
+            key_path_regex=["HKEY_CURRENT_USER", "Software", "Micro.*"]
+        )
+        result = find_spec._CompareWithKeyPathSegment("Microsoft", 3)
         self.assertFalse(result)
 
         # Test with invalid find specification.
@@ -214,6 +243,9 @@ class FindSpecTest(test_lib.BaseTestCase):
         )
         for _ in range(5):
             self.assertFalse(find_spec._CompareWithKeyPathSegment("Microsoft", 1))
+
+        # The invalid regular expression is cached as None.
+        self.assertIsNone(find_spec._compiled_key_path_segments[1])
 
         # Test with a key path that is not a regular expression.
         key_path_segments = ["HKEY_CURRENT_USER", "Software"]

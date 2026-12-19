@@ -174,35 +174,10 @@ class FindSpec:
         # Note that the root has no entry in the key path segments and
         # no name to match.
         if search_depth == 0:
-            segment_name = ""
-        else:
-            segment_name = self._key_path_segments[search_depth - 1]
+            return True
 
-            if self._is_regex:
-                if isinstance(segment_name, str):
-                    # Allow '\n' to be matched by '.' and make '\w', '\W', '\b', '\B',
-                    # '\d', '\D', '\s' and '\S' Unicode safe.
-                    flags = re.DOTALL | re.IGNORECASE | re.UNICODE
-
-                    try:
-                        segment_name = re.compile(f"^{segment_name:s}$", flags=flags)
-                    except re.error:
-                        # TODO: set self._key_path_segments[search_depth - 1] to None ?
-                        return False
-
-                    self._key_path_segments[search_depth - 1] = segment_name
-
-        if search_depth > 0:
-            key_name = registry_key.path.rsplit("\\", maxsplit=1)[-1]
-            if self._is_regex:
-                # pylint: disable=no-member
-                if not segment_name.match(key_name):
-                    return False
-
-            elif segment_name != key_name.upper():
-                return False
-
-        return True
+        key_name = registry_key.path.rsplit("\\", maxsplit=1)[-1]
+        return self._CompareWithKeyPathSegment(key_name, search_depth - 1)
 
     def _CompareWithKeyPathSegment(self, key_path_segment, segment_index):
         """Compares a key path segment against a find specification.
