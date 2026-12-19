@@ -530,6 +530,107 @@ class WinRegistrySearcherTest(test_lib.BaseTestCase):
                 sorted(searcher.Find(find_specs=[find_spec])), sorted(expected), spec
             )
 
+    def testFindWithKeyNameContainingKeyPathSeparator(self):
+        """Tests Find with a key name that contains a key path separator."""
+        root_key = fake.FakeWinRegistryKey("")
+        hklm_key = fake.FakeWinRegistryKey("HKEY_LOCAL_MACHINE")
+        root_key.AddSubkey("HKEY_LOCAL_MACHINE", hklm_key)
+        system_key = fake.FakeWinRegistryKey("System")
+        hklm_key.AddSubkey("System", system_key)
+        system_key.AddSubkey("B", fake.FakeWinRegistryKey("B"))
+        registry_key = fake.FakeWinRegistryKey("A\\B")
+        system_key.AddSubkey("A\\B", registry_key)
+        registry_key.AddSubkey("C", fake.FakeWinRegistryKey("C"))
+
+        self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE\\System\\A\\B")
+
+        searcher = registry_searcher.WinRegistrySearcher(_TestWinRegistry(root_key))
+
+        find_spec = registry_searcher.FindSpec(key_path="HKEY_LOCAL_MACHINE\\System\\B")
+        key_paths = list(searcher.Find(find_specs=[find_spec]))
+        self.assertEqual(key_paths, ["HKEY_LOCAL_MACHINE\\System\\B"])
+
+        find_spec = registry_searcher.FindSpec(
+            key_path="HKEY_LOCAL_MACHINE\\System\\B\\C"
+        )
+        key_paths = list(searcher.Find(find_specs=[find_spec]))
+        self.assertEqual(key_paths, [])
+
+        find_spec = registry_searcher.FindSpec(
+            key_path_glob="HKEY_LOCAL_MACHINE\\System\\*"
+        )
+        key_paths = list(searcher.Find(find_specs=[find_spec]))
+        self.assertEqual(key_paths, ["HKEY_LOCAL_MACHINE\\System\\B"])
+
+    def testFindWithMappedRootKeyName(self):
+        """Tests Find with mapped root keys that have an internal name."""
+        win_registry = registry.WinRegistry()
+
+        registry_file = fake.FakeWinRegistryFile(key_path_prefix="HKEY_CURRENT_USER")
+        registry_file._root_key = fake.FakeWinRegistryKey(
+            "S-1-5-21-0000000000-0000000000-0000000000-1000",
+            key_path_prefix="HKEY_CURRENT_USER",
+        )
+        registry_file.AddKeyByPath("\\", fake.FakeWinRegistryKey("Software"))
+        registry_file.AddKeyByPath("\\Software", fake.FakeWinRegistryKey("Microsoft"))
+        win_registry.MapFile("HKEY_CURRENT_USER", registry_file)
+
+        registry_file = fake.FakeWinRegistryFile(
+            key_path_prefix="HKEY_LOCAL_MACHINE\\Software"
+        )
+        registry_file._root_key = fake.FakeWinRegistryKey(
+            "CsiTool-CreateHive-{00000000-0000-0000-0000-000000000000}",
+            key_path_prefix="HKEY_LOCAL_MACHINE\\Software",
+        )
+        registry_file.AddKeyByPath("\\", fake.FakeWinRegistryKey("Microsoft"))
+        win_registry.MapFile("HKEY_LOCAL_MACHINE\\Software", registry_file)
+
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+
+        for key_path in (
+            "HKEY_CURRENT_USER",
+            "HKEY_CURRENT_USER\\Software",
+            "HKEY_CURRENT_USER\\Software\\Microsoft",
+            "HKEY_LOCAL_MACHINE\\Software",
+            "HKEY_LOCAL_MACHINE\\Software\\Microsoft",
+        ):
+            find_spec = registry_searcher.FindSpec(key_path=key_path)
+            key_paths = list(searcher.Find(find_specs=[find_spec]))
+            self.assertEqual(key_paths, [key_path])
+
+    def testFindWithSoftwareAndNTUserFiles(self):
+        """Tests the Find function with SOFTWARE and NTUSER.DAT files."""
+        ntuser_test_path = self._GetTestFilePath(["NTUSER.DAT"])
+        self._SkipIfPathNotExists(ntuser_test_path)
+
+        software_test_path = self._GetTestFilePath(["SOFTWARE"])
+        self._SkipIfPathNotExists(software_test_path)
+
+        win_registry = registry.WinRegistry(
+            registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
+        )
+        win_registry.OpenAndMapFile(ntuser_test_path)
+        win_registry.OpenAndMapFile(software_test_path)
+
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+
+        for key_path in (
+            "HKEY_CURRENT_USER\\Software",
+            "HKEY_CURRENT_USER\\Software\\Microsoft",
+            "HKEY_LOCAL_MACHINE\\Software",
+            "HKEY_LOCAL_MACHINE\\Software\\Microsoft",
+        ):
+            find_spec = registry_searcher.FindSpec(key_path=key_path)
+            key_paths = list(searcher.Find(find_specs=[find_spec]))
+            self.assertEqual(key_paths, [key_path])
+
+        find_spec = registry_searcher.FindSpec(
+            key_path_glob="HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows*"
+        )
+        key_paths = list(searcher.Find(find_specs=[find_spec]))
+        self.assertIn("HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows", key_paths)
+        self.assertIn("HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT", key_paths)
+
     def testFind(self):
         """Tests the Find function."""
         test_path = self._GetTestFilePath(["SYSTEM"])

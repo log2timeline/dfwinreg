@@ -183,12 +183,20 @@ class FindSpec:
         Returns:
           str: last segment of the key path of the Windows Registry key.
         """
-        # The name is the last key path segment, unless the name is empty or
-        # contains a path separator, in which case the key path is used.
-        key_name = registry_key.name
-        if not key_name or "\\" in key_name:
-            key_name = registry_key.path.rsplit("\\", maxsplit=1)[-1]
-        return key_name
+        # The name of the key cannot be used since the root key of a Windows
+        # Registry file stores an internal name, such as "CsiTool-CreateHive-{...}",
+        # instead of the name of the key it is mapped onto. The last segment is
+        # determined from the key path prefix and relative key path to prevent
+        # building the key path.
+        relative_key_path = getattr(registry_key, "_relative_key_path", None)
+        key_path_prefix = getattr(registry_key, "_key_path_prefix", None)
+        if relative_key_path is not None or key_path_prefix is not None:
+            key_path = (relative_key_path or "").rstrip("\\")
+            if not key_path:
+                key_path = (key_path_prefix or "").rstrip("\\")
+            return key_path.rsplit("\\", maxsplit=1)[-1]
+
+        return registry_key.path.rsplit("\\", maxsplit=1)[-1]
 
     def _CompareWithKeyPathSegment(self, key_path_segment, segment_index):
         """Compares a key path segment against a find specification.
@@ -265,18 +273,21 @@ class FindSpec:
 
         return False
 
-    def CompareKeyPath(self, registry_key):
+    def CompareKeyPath(self, registry_key, key_path=None):
         """Compares a Windows Registry key path against the find specification.
 
         Args:
           registry_key (WinRegistryKey): Windows Registry key.
+          key_path (Optional[str]): key path of the Windows Registry key, where
+              None indicates the key path should be read from the key.
 
         Returns:
           bool: True if the key path of the Windows Registry key matches that of
               the find specification, False if not or if the find specification
               has no key path defined.
         """
-        key_path = getattr(registry_key, "path", None)
+        if key_path is None:
+            key_path = getattr(registry_key, "path", None)
         if self._key_path_segments is None or key_path is None:
             return False
 
@@ -419,10 +430,15 @@ class WinRegistrySearcher:
                 )
                 is_last_key_path_segment = find_spec.IsLastKeyPathSegment(segment_index)
 
-                # The ancestors of the key matched their key path segments, since
-                # find specifications are only passed down while these match, hence
-                # there is no need to compare the full key path again at the last
-                # key path segment.
+                if key_path_match and is_last_key_path_segment:
+                    # Check if the full key path matches, since a key name can
+                    # contain a key path separator. The key path is only built
+                    # for keys that match up to the last key path segment.
+                    if key_path is None:
+                        key_path = registry_key.path
+                    key_path_match = find_spec.CompareKeyPath(
+                        registry_key, key_path=key_path
+                    )
             else:
                 key_path_match = False
                 is_last_key_path_segment = False
