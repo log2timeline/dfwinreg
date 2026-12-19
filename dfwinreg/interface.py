@@ -99,7 +99,7 @@ class WinRegistryFile:
             yield from root_key.RecurseKeys()
 
     def SetKeyPathPrefix(self, key_path_prefix):
-        """Sets the Window Registry key path prefix.
+        """Sets the Windows Registry key path prefix.
 
         Args:
           key_path_prefix (str): Windows Registry key path prefix.
@@ -142,9 +142,9 @@ class WinRegistryKey:
         super().__init__()
         self._key_helper = key_helper
         self._key_path_prefix = key_path_prefix
-        self._relative_key_path = relative_key_path
         self._path = None
         self._path_inputs = None
+        self._relative_key_path = relative_key_path
 
     @property
     @abc.abstractmethod
@@ -328,7 +328,7 @@ class WinRegistryValue:
     def DataIsInteger(self):
         """Determines, based on the data type, if the data is an integer.
 
-        The data types considered strings are: REG_DWORD (REG_DWORD_LITTLE_ENDIAN),
+        The data types considered integers are: REG_DWORD (REG_DWORD_LITTLE_ENDIAN),
         REG_DWORD_BIG_ENDIAN and REG_QWORD.
 
         Returns:

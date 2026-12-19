@@ -7,8 +7,8 @@ from dfwinreg import key_paths
 class VirtualWinRegistryKey(interface.WinRegistryKey):
     """Virtual Windows Registry key.
 
-    Virtual Windows Registry key are keys that do not exist on-disk but do exist at run-
-    time, such an example HKEY_LOCAL_MACHINE\\System. The virtual key is used to "mount"
+    Virtual Windows Registry keys are keys that do not exist on-disk but do exist at
+    run-time, such as HKEY_LOCAL_MACHINE\\System. The virtual key is used to "mount"
     the SYSTEM Windows Registry file onto the key HKEY_LOCAL_MACHINE\\System.
     """
 
@@ -39,9 +39,9 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
         self._registry = registry
         self._registry_key = None
         self._registry_subkeys_pending = False
-        self._unresolved_version = None
         self._subkeys = []
         self._subkeys_by_name = {}
+        self._unresolved_version = None
 
     @property
     def class_name(self):

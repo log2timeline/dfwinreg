@@ -185,8 +185,8 @@ class DependencyHelper:
         """Checks the version of a Python module.
 
         Args:
-          module_object (module): Python module.
           module_name (str): name of the Python module.
+          module_object (module): Python module.
           version_property (str): version attribute or function.
           minimum_version (str): minimum version.
           maximum_version (str): maximum version.

@@ -17,10 +17,10 @@ class FakeWinRegTestCase(test_lib.BaseTestCase):
         """Opens a fake Windows Registry file.
 
         Args:
-          key_path_prefix (str): Windows Registry key path prefix.
+          key_path_prefix (Optional[str]): Windows Registry key path prefix.
 
         Returns:
-          FakeWinRegistryFileTest: fake Windows Registry file.
+          FakeWinRegistryFile: fake Windows Registry file.
         """
         registry_file = fake.FakeWinRegistryFile(key_path_prefix=key_path_prefix)
 

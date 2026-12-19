@@ -21,8 +21,8 @@ class FakeWinRegistryFile(interface.WinRegistryFile):
         """Initializes a Windows Registry file.
 
         Args:
-          ascii_codepage (str): ASCII string codepage.
-          key_path_prefix (str): Windows Registry key path prefix.
+          ascii_codepage (Optional[str]): ASCII string codepage.
+          key_path_prefix (Optional[str]): Windows Registry key path prefix.
         """
         super().__init__(ascii_codepage=ascii_codepage, key_path_prefix=key_path_prefix)
         self._root_key = None
@@ -61,7 +61,6 @@ class FakeWinRegistryFile(interface.WinRegistryFile):
 
     def Close(self):
         """Closes the Windows Registry file."""
-        return
 
     def GetKeyByPath(self, key_path):
         """Retrieves the key for a specific path.
@@ -364,8 +363,8 @@ class FakeWinRegistryValue(interface.WinRegistryValue):
         """
         super().__init__()
         self._data = data
-        self._data_type = data_type
         self._data_size = len(data)
+        self._data_type = data_type
         self._name = name
         self._offset = offset
 
