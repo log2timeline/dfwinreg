@@ -184,7 +184,9 @@ class WinRegistryKey:
         # built from.
         path_inputs = (self._key_path_prefix, self._relative_key_path)
         if self._path is None or self._path_inputs != path_inputs:
-            self._path = key_paths.JoinKeyPath(path_inputs)
+            self._path = key_paths.AppendKeyPathSegment(
+                self._key_path_prefix, self._relative_key_path
+            )
             self._path_inputs = path_inputs
         return self._path
 

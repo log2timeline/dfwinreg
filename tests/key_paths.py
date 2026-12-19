@@ -32,9 +32,12 @@ class KeyPathTest(test_lib.BaseTestCase):
         "",
         "Key",
         "HKEY_CURRENT_USER",
+        "\\HKEY_CURRENT_USER",
+        "HKEY_LOCAL_MACHINE\\System",
         "\\Key",
         "Key\\",
         "A\\B",
+        "\\A\\B",
         "\\\\",
         "a b",
     ]
@@ -64,6 +67,31 @@ class KeyPathTest(test_lib.BaseTestCase):
         )
         self.assertEqual(key_paths.AppendKeyPathSegment("", "HKEY_X"), "HKEY_X")
         self.assertEqual(key_paths.AppendKeyPathSegment("HKEY_X", "A"), "HKEY_X\\A")
+
+        # Normalized multi-segment paths should not fall back to JoinKeyPath.
+        original_function = key_paths.JoinKeyPath
+
+        def _FailJoinKeyPath(path_segments):
+            raise AssertionError(f"Unexpected fallback for: {path_segments!r}")
+
+        key_paths.JoinKeyPath = _FailJoinKeyPath
+        try:
+            self.assertEqual(
+                key_paths.AppendKeyPathSegment(
+                    "HKEY_LOCAL_MACHINE\\System", "\\ControlSet001\\Control"
+                ),
+                "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control",
+            )
+            self.assertEqual(
+                key_paths.AppendKeyPathSegment("", "HKEY_LOCAL_MACHINE\\System\\Setup"),
+                "HKEY_LOCAL_MACHINE\\System\\Setup",
+            )
+            self.assertEqual(
+                key_paths.AppendKeyPathSegment("\\ControlSet001", "Services"),
+                "\\ControlSet001\\Services",
+            )
+        finally:
+            key_paths.JoinKeyPath = original_function
 
     def testAppendPathSegment(self):
         """Tests the AppendPathSegment function against JoinPathSegments."""
