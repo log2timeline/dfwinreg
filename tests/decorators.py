@@ -41,6 +41,15 @@ class DeprecatedTest(test_lib.BaseTestCase):
             self.assertEqual(len(warning), 1)
             self.assertIn("DeprecatedMethod", str(warning[0].message))
 
+        # Calling a deprecated method must not override an ignore filter.
+        with warnings.catch_warnings(record=True) as warning:
+            warnings.simplefilter("ignore", DeprecationWarning)
+
+            result = test_object.DeprecatedMethod()
+
+            self.assertEqual(result, "deprecated_result")
+            self.assertEqual(len(warning), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

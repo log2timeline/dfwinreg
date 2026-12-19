@@ -127,6 +127,13 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         self.assertIsNotNone(mapped_key)
         self.assertIsNone(mapped_key.class_name)
 
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "System",
+            registry=win_registry,
+            relative_key_path="HKEY_LOCAL_MACHINE\\System",
+        )
+        self.assertIsNone(virtual_key.class_name)
+
         win_registry = TestWinRegistry()
 
         virtual_key = win_registry.GetKeyByPath("\\VirtualKey")
@@ -143,6 +150,14 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
 
         timestamp = mapped_key.last_written_time.timestamp
         self.assertEqual(timestamp, 131243722185199451)
+
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "System",
+            registry=win_registry,
+            relative_key_path="HKEY_LOCAL_MACHINE\\System",
+        )
+        self.assertIsNotNone(virtual_key.last_written_time)
+        self.assertEqual(virtual_key.last_written_time.timestamp, 131243722185199451)
 
         win_registry = TestWinRegistry()
 
@@ -231,16 +246,6 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         )
         registry_key._GetKeyFromRegistry()
 
-    def testJoinKeyPath(self):
-        """Tests the _JoinKeyPath function."""
-        registry_key = virtual.VirtualWinRegistryKey(
-            "HKEY_LOCAL_MACHINE", relative_key_path="HKEY_LOCAL_MACHINE"
-        )
-
-        expected_path = "HKEY_LOCAL_MACHINE\\Software"
-        path = registry_key._JoinKeyPath(["HKEY_LOCAL_MACHINE", "Software"])
-        self.assertEqual(path, expected_path)
-
     def testAddSubkey(self):
         """Tests the AddSubkey function."""
         registry_key = virtual.VirtualWinRegistryKey(
@@ -279,14 +284,17 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         """Tests the GetSubkeyByIndex function with a mapped registry."""
         win_registry = self._CreateTestRegistryWithMappedFile()
 
-        mapped_key = win_registry.GetKeyByPath("HKEY_LOCAL_MACHINE\\System")
-        self.assertIsNotNone(mapped_key)
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "System",
+            registry=win_registry,
+            relative_key_path="HKEY_LOCAL_MACHINE\\System",
+        )
 
-        sub_registry_key = mapped_key.GetSubkeyByIndex(0)
+        sub_registry_key = virtual_key.GetSubkeyByIndex(0)
         self.assertIsNotNone(sub_registry_key)
 
         with self.assertRaises(IndexError):
-            mapped_key.GetSubkeyByIndex(-1)
+            virtual_key.GetSubkeyByIndex(-1)
 
     def testGetSubkeyByName(self):
         """Tests the GetSubkeyByName function."""
@@ -344,10 +352,13 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         """Tests the GetSubkeyByPath function with a mapped registry."""
         win_registry = self._CreateTestRegistryWithMappedFile()
 
-        mapped_key = win_registry.GetKeyByPath("HKEY_LOCAL_MACHINE\\System")
-        self.assertIsNotNone(mapped_key)
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "System",
+            registry=win_registry,
+            relative_key_path="HKEY_LOCAL_MACHINE\\System",
+        )
 
-        sub_registry_key = mapped_key.GetSubkeyByPath("ControlSet001\\Control")
+        sub_registry_key = virtual_key.GetSubkeyByPath("ControlSet001\\Control")
         self.assertIsNotNone(sub_registry_key)
 
     def testGetSubkeys(self):
@@ -402,10 +413,16 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         """Tests the GetValueByName function with a mapped registry."""
         win_registry = self._CreateTestRegistryWithMappedFile()
 
-        mapped_key = win_registry.GetKeyByPath("HKEY_LOCAL_MACHINE\\System")
-        self.assertIsNotNone(mapped_key)
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "Select",
+            registry=win_registry,
+            relative_key_path="HKEY_LOCAL_MACHINE\\System\\Select",
+        )
 
-        registry_value = mapped_key.GetValueByName("")
+        registry_value = virtual_key.GetValueByName("Current")
+        self.assertIsNotNone(registry_value)
+
+        registry_value = virtual_key.GetValueByName("")
         self.assertIsNone(registry_value)
 
     def testGetValues(self):
@@ -425,11 +442,14 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         """Tests the GetValues function with a mapped registry."""
         win_registry = self._CreateTestRegistryWithMappedFile()
 
-        mapped_key = win_registry.GetKeyByPath("HKEY_LOCAL_MACHINE\\System")
-        self.assertIsNotNone(mapped_key)
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "Select",
+            registry=win_registry,
+            relative_key_path="HKEY_LOCAL_MACHINE\\System\\Select",
+        )
 
-        values = list(mapped_key.GetValues())
-        self.assertEqual(len(values), 0)
+        values = list(virtual_key.GetValues())
+        self.assertEqual(len(values), 4)
 
     def testSubkeysAreWrappedLazily(self):
         """Tests that the subkeys are only added when they are needed."""

@@ -195,7 +195,11 @@ class CREGWinRegistryKey(interface.WinRegistryKey):
         Returns:
           WinRegistryKey: Windows Registry subkey or None if not found.
         """
-        pycreg_key = self._pycreg_key.get_sub_key_by_path(key_path)
+        try:
+            pycreg_key = self._pycreg_key.get_sub_key_by_path(key_path)
+        except OSError:
+            return None
+
         if not pycreg_key:
             return None
 
@@ -278,7 +282,7 @@ class CREGWinRegistryValue(interface.WinRegistryValue):
         except OSError as exception:
             raise errors.WinRegistryValueError(
                 (
-                    f"Unable to read data from value: {self._pycreg_value.name:s} "
+                    f"Unable to read data from value: {self._pycreg_value.name!s} "
                     f"with error: {exception!s}"
                 )
             )
@@ -325,7 +329,7 @@ class CREGWinRegistryValue(interface.WinRegistryValue):
         except (OSError, OverflowError) as exception:
             raise errors.WinRegistryValueError(
                 (
-                    f"Unable to read data from value: {self._pycreg_value.name:s} "
+                    f"Unable to read data from value: {self._pycreg_value.name!s} "
                     f"with error: {exception!s}"
                 )
             )

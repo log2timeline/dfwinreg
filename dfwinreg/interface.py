@@ -47,7 +47,14 @@ class WinRegistryFile:
             return key_path
 
         if key_path.upper().startswith(key_path_prefix_upper):
-            return key_path[self._key_path_prefix_length :]
+            relative_key_path = key_path[self._key_path_prefix_length :]
+            if (
+                not key_path_prefix_upper
+                or not relative_key_path
+                or relative_key_path[0] == definitions.KEY_PATH_SEPARATOR
+                or key_path_prefix_upper[-1] == definitions.KEY_PATH_SEPARATOR
+            ):
+                return relative_key_path
 
         if key_path.startswith(definitions.KEY_PATH_SEPARATOR):
             return key_path

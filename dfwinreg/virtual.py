@@ -141,17 +141,6 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
         self._registry_subkeys_pending = True
         self._registry = None
 
-    def _JoinKeyPath(self, path_segments):
-        """Joins the path segments into key path.
-
-        Args:
-          path_segments (list[str]): Windows Registry key path segments.
-
-        Returns:
-          str: key path.
-        """
-        return key_paths.JoinPathSegments(path_segments)
-
     def AddSubkey(self, name, registry_key):
         """Adds a subkey.
 
@@ -174,8 +163,14 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
         relative_key_path = key_paths.AppendPathSegment(self._relative_key_path, name)
 
         # pylint: disable=protected-access
-        registry_key._key_path_prefix = self._key_path_prefix
-        registry_key._relative_key_path = relative_key_path
+        if registry_key._key_path_prefix:
+            if not registry_key._relative_key_path:
+                registry_key._key_path_prefix = key_paths.AppendKeyPathSegment(
+                    self._key_path_prefix, relative_key_path
+                )
+        else:
+            registry_key._key_path_prefix = self._key_path_prefix
+            registry_key._relative_key_path = relative_key_path
 
     def GetSubkeyByIndex(self, index):
         """Retrieves a subkey by index.
