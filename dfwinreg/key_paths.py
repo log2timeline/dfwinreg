@@ -2,6 +2,15 @@
 
 from dfwinreg import definitions
 
+# Cached key path separator to avoid repeated module lookups in hot paths.
+_KEY_PATH_SEPARATOR = definitions.KEY_PATH_SEPARATOR
+
+# Successive key path separators used to detect unnormalized paths.
+_DOUBLE_KEY_PATH_SEPARATOR = _KEY_PATH_SEPARATOR * 2
+
+# Leading separator before an HKEY_ root key name, which needs to be stripped.
+_LEADING_HKEY_PREFIX = "".join((_KEY_PATH_SEPARATOR, "HKEY_"))
+
 
 def JoinPathSegments(path_segments):
     """Joins the path segments into a path without a leading root separator.
@@ -44,19 +53,6 @@ def JoinKeyPath(path_segments):
     return key_path
 
 
-def _IsNormalizedPath(path):
-    """Determines if a path has no empty path segments, except a leading one.
-
-    Args:
-      path (str): path.
-
-    Returns:
-      bool: True if the path has no successive or trailing path separators.
-    """
-    separator = definitions.KEY_PATH_SEPARATOR
-    return separator * 2 not in path and not path.endswith(separator)
-
-
 def AppendPathSegment(parent_path, name):
     """Appends a name to a path, without a leading root separator.
 
@@ -70,15 +66,23 @@ def AppendPathSegment(parent_path, name):
     Returns:
       str: path.
     """
-    separator = definitions.KEY_PATH_SEPARATOR
-    if not name or separator in name or not _IsNormalizedPath(parent_path):
+    if (
+        _DOUBLE_KEY_PATH_SEPARATOR in parent_path
+        or parent_path.endswith(_KEY_PATH_SEPARATOR)
+        or _DOUBLE_KEY_PATH_SEPARATOR in name
+        or name.endswith(_KEY_PATH_SEPARATOR)
+    ):
         return JoinPathSegments([parent_path, name])
 
-    if parent_path.startswith(separator):
+    if parent_path.startswith(_KEY_PATH_SEPARATOR):
         parent_path = parent_path[1:]
+    if name.startswith(_KEY_PATH_SEPARATOR):
+        name = name[1:]
     if not parent_path:
         return name
-    return "".join([parent_path, separator, name])
+    if not name:
+        return parent_path
+    return _KEY_PATH_SEPARATOR.join((parent_path, name))
 
 
 def AppendKeyPathSegment(parent_path, name):
@@ -96,10 +100,31 @@ def AppendKeyPathSegment(parent_path, name):
       str: key path, which has a leading path separator unless the first path
           segment starts with HKEY_.
     """
-    key_path = AppendPathSegment(parent_path, name)
-    if not key_path.startswith("HKEY_"):
-        key_path = "".join([definitions.KEY_PATH_SEPARATOR, key_path])
-    return key_path
+    if (
+        _DOUBLE_KEY_PATH_SEPARATOR in parent_path
+        or parent_path.endswith(_KEY_PATH_SEPARATOR)
+        or _DOUBLE_KEY_PATH_SEPARATOR in name
+        or name.endswith(_KEY_PATH_SEPARATOR)
+    ):
+        return JoinKeyPath([parent_path, name])
+
+    if name.startswith(_KEY_PATH_SEPARATOR):
+        name = name[1:]
+
+    if not parent_path:
+        if name.startswith("HKEY_"):
+            return name
+        return "".join((_KEY_PATH_SEPARATOR, name))
+
+    if parent_path.startswith(_KEY_PATH_SEPARATOR):
+        if parent_path.startswith(_LEADING_HKEY_PREFIX):
+            parent_path = parent_path[1:]
+    elif not parent_path.startswith("HKEY_"):
+        parent_path = "".join((_KEY_PATH_SEPARATOR, parent_path))
+
+    if not name:
+        return parent_path
+    return _KEY_PATH_SEPARATOR.join((parent_path, name))
 
 
 def SplitKeyPath(key_path, path_separator=definitions.KEY_PATH_SEPARATOR):

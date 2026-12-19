@@ -27,13 +27,13 @@ class WinRegistryKeyTest(test_lib.BaseTestCase):
         registry_key = fake.FakeWinRegistryKey("Software")
 
         calls = []
-        original_function = key_paths.JoinKeyPath
+        original_function = key_paths.AppendKeyPathSegment
 
-        def _CountingJoinKeyPath(path_segments):
-            calls.append(path_segments)
-            return original_function(path_segments)
+        def _CountingAppendKeyPathSegment(parent_path, name):
+            calls.append((parent_path, name))
+            return original_function(parent_path, name)
 
-        key_paths.JoinKeyPath = _CountingJoinKeyPath
+        key_paths.AppendKeyPathSegment = _CountingAppendKeyPathSegment
         try:
             self.assertEqual(registry_key.path, "\\")
             self.assertEqual(registry_key.path, "\\")
@@ -41,11 +41,12 @@ class WinRegistryKeyTest(test_lib.BaseTestCase):
 
             # Adding the key to a parent changes the path.
             parent_key.AddSubkey("Software", registry_key)
+            calls.clear()
             self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE\\Software")
             self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE\\Software")
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls), 1)
         finally:
-            key_paths.JoinKeyPath = original_function
+            key_paths.AppendKeyPathSegment = original_function
 
     # TODO: add tests for RecurseKeys
 
