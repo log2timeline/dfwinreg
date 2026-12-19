@@ -6,6 +6,7 @@ import unittest
 from dfwinreg import definitions
 from dfwinreg import errors
 from dfwinreg import fake
+from dfwinreg import interface
 
 from tests import test_lib
 
@@ -211,9 +212,27 @@ class FakeWinRegistryFileTest(FakeWinRegTestCase):
 
         self.assertEqual(len(list(root_key.RecurseKeys())), 1501)
 
+        # A hierarchy where the deepest key is a leaf key at the maximum recursion
+        # depth.
+        parent_key = root_key = fake.FakeWinRegistryKey("Root")
+        for index in range(interface.WinRegistryKey.MAXIMUM_RECURSION_DEPTH):
+            sub_key = fake.FakeWinRegistryKey(f"K{index:d}")
+            parent_key.AddSubkey(sub_key.name, sub_key)
+            parent_key = sub_key
+
+        self.assertEqual(
+            len(list(root_key.RecurseKeys())),
+            interface.WinRegistryKey.MAXIMUM_RECURSION_DEPTH + 1,
+        )
+
         # A hierarchy that contains a cycle must fail instead of running forever.
+        # Note that AddSubkey cannot be used to create the cycle since it sets
+        # the key paths of the subkeys recursively.
         cycle_key = fake.FakeWinRegistryKey("Cycle")
-        cycle_key.AddSubkey("Cycle", cycle_key)
+        # pylint: disable=protected-access
+        cycle_key._subkeys["CYCLE"] = cycle_key
+        cycle_key._subkeys_list.append(cycle_key)
+
         with self.assertRaises(RecursionError):
             for _ in cycle_key.RecurseKeys():
                 pass

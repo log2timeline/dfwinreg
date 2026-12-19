@@ -426,7 +426,9 @@ class WinRegistrySearcher:
                 ) and not at_last_key_path_segment:
                     sub_find_specs.append(find_spec)
 
-            if sub_find_specs:
+            # Note that most keys are leaf keys, for which no subkey iterator is
+            # needed.
+            if sub_find_specs and registry_key.number_of_subkeys:
                 if len(stack) >= interface.WinRegistryKey.MAXIMUM_RECURSION_DEPTH:
                     raise RecursionError("Maximum recursion depth exceeded.")
 

@@ -285,10 +285,13 @@ class WinRegistryKey:
 
             yield subkey
 
-            if len(subkey_iterators) >= self.MAXIMUM_RECURSION_DEPTH:
-                raise RecursionError("Maximum recursion depth exceeded.")
+            # Note that most keys are leaf keys, for which no subkey iterator is
+            # needed.
+            if subkey.number_of_subkeys:
+                if len(subkey_iterators) >= self.MAXIMUM_RECURSION_DEPTH:
+                    raise RecursionError("Maximum recursion depth exceeded.")
 
-            subkey_iterators.append(iter(subkey.GetSubkeys()))
+                subkey_iterators.append(iter(subkey.GetSubkeys()))
 
 
 class WinRegistryKeyHelper:

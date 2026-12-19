@@ -4,6 +4,7 @@
 import unittest
 
 from dfwinreg import fake
+from dfwinreg import interface
 from dfwinreg import registry
 from dfwinreg import registry_searcher
 
@@ -388,76 +389,150 @@ class WinRegistrySearcherTest(test_lib.BaseTestCase):
         with self.assertRaises(ValueError):
             registry_searcher.WinRegistrySearcher(None)
 
-    def _FindInKeyRecursive(self, registry_key, find_specs, segment_index):
-        """Reference recursive implementation of _FindInKey."""
-        sub_find_specs = []
-        for find_spec in find_specs:
-            has_key_path = find_spec.HasKeyPath()
-            key_path_match = find_spec.CompareNameWithKeyPathSegment(
-                registry_key, segment_index
-            )
-            is_last_key_path_segment = find_spec.IsLastKeyPathSegment(segment_index)
-
-            if key_path_match and is_last_key_path_segment:
-                key_path_match = find_spec.CompareKeyPath(registry_key)
-
-            if not has_key_path or (key_path_match and is_last_key_path_segment):
-                yield registry_key.path
-
-            at_last_key_path_segment = find_spec.AtLastKeyPathSegment(segment_index)
-            if (not has_key_path or key_path_match) and not at_last_key_path_segment:
-                sub_find_specs.append(find_spec)
-
-        if sub_find_specs:
-            segment_index += 1
-            for sub_registry_key in registry_key.GetSubkeys():
-                yield from self._FindInKeyRecursive(
-                    sub_registry_key, sub_find_specs, segment_index
-                )
-
     def testFindInKey(self):
-        """Tests the _FindInKey function against the recursive reference."""
-        root_key = fake.FakeWinRegistryKey("")
+        """Tests the _FindInKey function."""
+        root_key = fake.FakeWinRegistryKey(
+            "HKEY_LOCAL_MACHINE", relative_key_path="HKEY_LOCAL_MACHINE"
+        )
+        expected_key_paths = ["HKEY_LOCAL_MACHINE"]
         for name_a in ("Software", "System", "Classes"):
             key_a = fake.FakeWinRegistryKey(name_a)
             root_key.AddSubkey(name_a, key_a)
+            expected_key_paths.append(f"HKEY_LOCAL_MACHINE\\{name_a:s}")
             for name_b in ("Microsoft", "Vendor", "Control"):
                 key_b = fake.FakeWinRegistryKey(name_b)
                 key_a.AddSubkey(name_b, key_b)
+                expected_key_paths.append(f"HKEY_LOCAL_MACHINE\\{name_a:s}\\{name_b:s}")
                 for name_c in ("Run", "Version", "Settings"):
                     key_b.AddSubkey(name_c, fake.FakeWinRegistryKey(name_c))
+                    expected_key_paths.append(
+                        f"HKEY_LOCAL_MACHINE\\{name_a:s}\\{name_b:s}\\{name_c:s}"
+                    )
 
         searcher = registry_searcher.WinRegistrySearcher(registry.WinRegistry())
 
-        test_find_specs = [
-            [registry_searcher.FindSpec()],
-            [registry_searcher.FindSpec(key_path_glob="*\\Microsoft\\*")],
-            [registry_searcher.FindSpec(key_path="System\\Control")],
-            [registry_searcher.FindSpec(key_path_regex=["^S.*", ".*", "^R.*"])],
-            [
-                registry_searcher.FindSpec(key_path_glob="Software\\*"),
-                registry_searcher.FindSpec(key_path="Classes\\Vendor\\Run"),
-                registry_searcher.FindSpec(key_path_glob="*\\*\\Version"),
-            ],
-        ]
-        for find_specs in test_find_specs:
-            expected_key_paths = list(self._FindInKeyRecursive(root_key, find_specs, 0))
-            key_paths = list(searcher._FindInKey(root_key, find_specs, 0))
-            self.assertEqual(key_paths, expected_key_paths)
+        # Test without a key path.
+        find_specs = [registry_searcher.FindSpec()]
+        key_paths = list(searcher._FindInKey(root_key, find_specs, 0))
+        self.assertEqual(len(key_paths), 40)
+        self.assertEqual(key_paths, expected_key_paths)
 
-        self.assertGreater(
-            len(list(searcher._FindInKey(root_key, test_find_specs[0], 0))), 30
+        # Test with a key path glob.
+        find_specs = [
+            registry_searcher.FindSpec(
+                key_path_glob="HKEY_LOCAL_MACHINE\\*\\Microsoft\\*"
+            )
+        ]
+        key_paths = list(searcher._FindInKey(root_key, find_specs, 0))
+        self.assertEqual(
+            key_paths,
+            [
+                "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Run",
+                "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Version",
+                "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Settings",
+                "HKEY_LOCAL_MACHINE\\System\\Microsoft\\Run",
+                "HKEY_LOCAL_MACHINE\\System\\Microsoft\\Version",
+                "HKEY_LOCAL_MACHINE\\System\\Microsoft\\Settings",
+                "HKEY_LOCAL_MACHINE\\Classes\\Microsoft\\Run",
+                "HKEY_LOCAL_MACHINE\\Classes\\Microsoft\\Version",
+                "HKEY_LOCAL_MACHINE\\Classes\\Microsoft\\Settings",
+            ],
         )
 
-        # A hierarchy deeper than the recursion limit.
+        # Test with a key path.
+        find_specs = [
+            registry_searcher.FindSpec(key_path="HKEY_LOCAL_MACHINE\\System\\Control")
+        ]
+        key_paths = list(searcher._FindInKey(root_key, find_specs, 0))
+        self.assertEqual(key_paths, ["HKEY_LOCAL_MACHINE\\System\\Control"])
+
+        # Test with a key path regular expression.
+        find_specs = [
+            registry_searcher.FindSpec(
+                key_path_regex=["HKEY_LOCAL_MACHINE", "^S.*", ".*", "^R.*"]
+            )
+        ]
+        key_paths = list(searcher._FindInKey(root_key, find_specs, 0))
+        self.assertEqual(
+            key_paths,
+            [
+                "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Run",
+                "HKEY_LOCAL_MACHINE\\Software\\Vendor\\Run",
+                "HKEY_LOCAL_MACHINE\\Software\\Control\\Run",
+                "HKEY_LOCAL_MACHINE\\System\\Microsoft\\Run",
+                "HKEY_LOCAL_MACHINE\\System\\Vendor\\Run",
+                "HKEY_LOCAL_MACHINE\\System\\Control\\Run",
+            ],
+        )
+
+        # Test with multiple find specifications.
+        find_specs = [
+            registry_searcher.FindSpec(key_path_glob="HKEY_LOCAL_MACHINE\\Software\\*"),
+            registry_searcher.FindSpec(
+                key_path="HKEY_LOCAL_MACHINE\\Classes\\Vendor\\Run"
+            ),
+            registry_searcher.FindSpec(
+                key_path_glob="HKEY_LOCAL_MACHINE\\*\\*\\Version"
+            ),
+        ]
+        key_paths = list(searcher._FindInKey(root_key, find_specs, 0))
+        self.assertEqual(
+            key_paths,
+            [
+                "HKEY_LOCAL_MACHINE\\Software\\Microsoft",
+                "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Version",
+                "HKEY_LOCAL_MACHINE\\Software\\Vendor",
+                "HKEY_LOCAL_MACHINE\\Software\\Vendor\\Version",
+                "HKEY_LOCAL_MACHINE\\Software\\Control",
+                "HKEY_LOCAL_MACHINE\\Software\\Control\\Version",
+                "HKEY_LOCAL_MACHINE\\System\\Microsoft\\Version",
+                "HKEY_LOCAL_MACHINE\\System\\Vendor\\Version",
+                "HKEY_LOCAL_MACHINE\\System\\Control\\Version",
+                "HKEY_LOCAL_MACHINE\\Classes\\Microsoft\\Version",
+                "HKEY_LOCAL_MACHINE\\Classes\\Vendor\\Run",
+                "HKEY_LOCAL_MACHINE\\Classes\\Vendor\\Version",
+                "HKEY_LOCAL_MACHINE\\Classes\\Control\\Version",
+            ],
+        )
+
+        # Test with a hierarchy deeper than the Python recursion limit.
+        find_specs = [registry_searcher.FindSpec()]
+
         parent_key = deep_key = fake.FakeWinRegistryKey("")
         for index in range(1500):
             sub_key = fake.FakeWinRegistryKey(f"K{index:d}")
             parent_key.AddSubkey(sub_key.name, sub_key)
             parent_key = sub_key
 
-        key_paths = list(searcher._FindInKey(deep_key, test_find_specs[0], 0))
+        key_paths = list(searcher._FindInKey(deep_key, find_specs, 0))
         self.assertEqual(len(key_paths), 1501)
+
+        # Test with a hierarchy where the deepest key is a leaf key at the maximum
+        # recursion depth.
+        parent_key = deep_key = fake.FakeWinRegistryKey("")
+        for index in range(interface.WinRegistryKey.MAXIMUM_RECURSION_DEPTH):
+            sub_key = fake.FakeWinRegistryKey(f"K{index:d}")
+            parent_key.AddSubkey(sub_key.name, sub_key)
+            parent_key = sub_key
+
+        key_paths = list(searcher._FindInKey(deep_key, find_specs, 0))
+        self.assertEqual(
+            len(key_paths), interface.WinRegistryKey.MAXIMUM_RECURSION_DEPTH + 1
+        )
+
+        # Test with a hierarchy that contains a cycle, which must fail instead of
+        # running forever. Note that AddSubkey cannot be used to create the cycle
+        # since it sets the key paths of the subkeys recursively.
+        cycle_key = fake.FakeWinRegistryKey(
+            "HKEY_LOCAL_MACHINE", relative_key_path="HKEY_LOCAL_MACHINE"
+        )
+        # pylint: disable=protected-access
+        cycle_key._subkeys["HKEY_LOCAL_MACHINE"] = cycle_key
+        cycle_key._subkeys_list.append(cycle_key)
+
+        with self.assertRaises(RecursionError):
+            for _ in searcher._FindInKey(cycle_key, find_specs, 0):
+                pass
 
     def testFind(self):
         """Tests the Find function."""
