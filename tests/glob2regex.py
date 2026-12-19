@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the Windows Registry searcher."""
+"""Tests for the glob to regular expression conversion function."""
 
 import fnmatch
 import unittest

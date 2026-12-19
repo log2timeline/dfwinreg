@@ -47,7 +47,14 @@ class WinRegistryFile:
             return key_path
 
         if key_path.upper().startswith(key_path_prefix_upper):
-            return key_path[self._key_path_prefix_length :]
+            relative_key_path = key_path[self._key_path_prefix_length :]
+            if (
+                not key_path_prefix_upper
+                or not relative_key_path
+                or relative_key_path[0] == definitions.KEY_PATH_SEPARATOR
+                or key_path_prefix_upper[-1] == definitions.KEY_PATH_SEPARATOR
+            ):
+                return relative_key_path
 
         if key_path.startswith(definitions.KEY_PATH_SEPARATOR):
             return key_path
@@ -99,7 +106,7 @@ class WinRegistryFile:
             yield from root_key.RecurseKeys()
 
     def SetKeyPathPrefix(self, key_path_prefix):
-        """Sets the Window Registry key path prefix.
+        """Sets the Windows Registry key path prefix.
 
         Args:
           key_path_prefix (str): Windows Registry key path prefix.
@@ -142,6 +149,8 @@ class WinRegistryKey:
         super().__init__()
         self._key_helper = key_helper
         self._key_path_prefix = key_path_prefix
+        self._path = None
+        self._path_inputs = None
         self._relative_key_path = relative_key_path
 
     @property
@@ -177,7 +186,16 @@ class WinRegistryKey:
     @property
     def path(self):
         """str: Windows Registry key path."""
-        return key_paths.JoinKeyPath([self._key_path_prefix, self._relative_key_path])
+        # The prefix and relative path can be changed when the key is added to
+        # a parent key, hence the cached path is tied to the values it was
+        # built from.
+        path_inputs = (self._key_path_prefix, self._relative_key_path)
+        if self._path is None or self._path_inputs != path_inputs:
+            self._path = key_paths.AppendKeyPathSegment(
+                self._key_path_prefix, self._relative_key_path
+            )
+            self._path_inputs = path_inputs
+        return self._path
 
     @abc.abstractmethod
     def GetSubkeyByIndex(self, index):
@@ -317,7 +335,7 @@ class WinRegistryValue:
     def DataIsInteger(self):
         """Determines, based on the data type, if the data is an integer.
 
-        The data types considered strings are: REG_DWORD (REG_DWORD_LITTLE_ENDIAN),
+        The data types considered integers are: REG_DWORD (REG_DWORD_LITTLE_ENDIAN),
         REG_DWORD_BIG_ENDIAN and REG_QWORD.
 
         Returns:

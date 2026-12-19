@@ -3,6 +3,8 @@
 # Script that makes changes in preparation of a new release, such as updating
 # the version and documentation.
 
+set -e
+
 VERSION=$(date -u +"%Y%m%d")
 
 # Update the Python module version.
@@ -12,7 +14,7 @@ sed "s/__version__ = \"[0-9]*\"/__version__ = \"${VERSION}\"/" -i dfwinreg/__ini
 sed "s/version = \"[0-9]*\"/version = \"${VERSION}\"/" -i pyproject.toml
 
 # Ensure shebangs of Python scripts are consistent.
-find . -name \*.py -exec sed '1s?^#!.*$?#!/usr/bin/env python3?' -i {} \;
+find dfwinreg tests utils run_tests.py -name '*.py' -exec sed '1s?^#!.*$?#!/usr/bin/env python3?' -i {} \;
 
 # Update the version in the dpkg configuration files.
 DPKG_DATE=$(date -R)

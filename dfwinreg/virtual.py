@@ -1,6 +1,5 @@
 """Virtual Windows Registry key implementation."""
 
-from dfwinreg import definitions
 from dfwinreg import interface
 from dfwinreg import key_paths
 
@@ -8,8 +7,8 @@ from dfwinreg import key_paths
 class VirtualWinRegistryKey(interface.WinRegistryKey):
     """Virtual Windows Registry key.
 
-    Virtual Windows Registry key are keys that do not exist on-disk but do exist at run-
-    time, such an example HKEY_LOCAL_MACHINE\\System. The virtual key is used to "mount"
+    Virtual Windows Registry keys are keys that do not exist on-disk but do exist at
+    run-time, such as HKEY_LOCAL_MACHINE\\System. The virtual key is used to "mount"
     the SYSTEM Windows Registry file onto the key HKEY_LOCAL_MACHINE\\System.
     """
 
@@ -40,9 +39,9 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
         self._registry = registry
         self._registry_key = None
         self._registry_subkeys_pending = False
-        self._unresolved_version = None
         self._subkeys = []
         self._subkeys_by_name = {}
+        self._unresolved_version = None
 
     @property
     def class_name(self):
@@ -129,9 +128,7 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
         if mapped_version is not None and self._unresolved_version == mapped_version:
             return
 
-        key_path = key_paths.JoinKeyPath(
-            [self._key_path_prefix, self._relative_key_path]
-        )
+        key_path = self.path
         try:
             self._registry_key = self._registry.GetKeyByPath(key_path)
         except RuntimeError:
@@ -143,30 +140,6 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
 
         self._registry_subkeys_pending = True
         self._registry = None
-
-    def _JoinKeyPath(self, path_segments):
-        """Joins the path segments into key path.
-
-        Args:
-          path_segments (list[str]): Windows Registry key path segments.
-
-        Returns:
-          str: key path.
-        """
-        # This is an optimized way to combine the path segments into a single path
-        # and combine multiple successive path separators to one.
-
-        # Split all the path segments based on the path (segment) separator.
-        path_segments = [
-            segment.split(definitions.KEY_PATH_SEPARATOR) for segment in path_segments
-        ]
-        # Flatten the sublists into one list.
-        path_segments = [element for sublist in path_segments for element in sublist]
-
-        # Remove empty path segments.
-        path_segments = filter(None, path_segments)
-
-        return definitions.KEY_PATH_SEPARATOR.join(path_segments)
 
     def AddSubkey(self, name, registry_key):
         """Adds a subkey.
@@ -187,11 +160,17 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
         self._subkeys_by_name[name_upper] = len(self._subkeys)
         self._subkeys.append(registry_key)
 
-        relative_key_path = self._JoinKeyPath([self._relative_key_path, name])
+        relative_key_path = key_paths.AppendPathSegment(self._relative_key_path, name)
 
         # pylint: disable=protected-access
-        registry_key._key_path_prefix = self._key_path_prefix
-        registry_key._relative_key_path = relative_key_path
+        if registry_key._key_path_prefix:
+            if not registry_key._relative_key_path:
+                registry_key._key_path_prefix = key_paths.AppendKeyPathSegment(
+                    self._key_path_prefix, relative_key_path
+                )
+        else:
+            registry_key._key_path_prefix = self._key_path_prefix
+            registry_key._relative_key_path = relative_key_path
 
     def GetSubkeyByIndex(self, index):
         """Retrieves a subkey by index.

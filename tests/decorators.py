@@ -4,26 +4,28 @@
 import unittest
 import warnings
 
-from dfdatetime import decorators
+from dfwinreg import decorators
+
+from tests import test_lib
 
 
 class TestClass:
     """Class for testing deprecated decorator."""
-
-    def Method(self):
-        """Test method."""
-        return "result"
 
     @decorators.deprecated
     def DeprecatedMethod(self):
         """Deprecated test method."""
         return "deprecated_result"
 
+    def Method(self):
+        """Test method."""
+        return "result"
 
-class DeprecatedTest(unittest.TestCase):
+
+class DeprecatedTest(test_lib.BaseTestCase):
     """Tests for the deprecated decorator."""
 
-    def test_deprecated(self):
+    def testDeprecated(self):
         """Tests the deprecated decorator."""
         test_object = TestClass()
 
@@ -38,6 +40,15 @@ class DeprecatedTest(unittest.TestCase):
             self.assertEqual(result, "deprecated_result")
             self.assertEqual(len(warning), 1)
             self.assertIn("DeprecatedMethod", str(warning[0].message))
+
+        # Calling a deprecated method must not override an ignore filter.
+        with warnings.catch_warnings(record=True) as warning:
+            warnings.simplefilter("ignore", DeprecationWarning)
+
+            result = test_object.DeprecatedMethod()
+
+            self.assertEqual(result, "deprecated_result")
+            self.assertEqual(len(warning), 0)
 
 
 if __name__ == "__main__":
