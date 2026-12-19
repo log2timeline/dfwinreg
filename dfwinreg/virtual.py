@@ -19,6 +19,7 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
         key_helper=None,
         key_path_prefix="",
         registry=None,
+        registry_key=None,
         relative_key_path="",
     ):
         """Initializes a Windows Registry key.
@@ -28,6 +29,10 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
           key_helper (Optional[WinRegistryKeyHelper]): Windows Registry key helper.
           key_path_prefix (Optional[str]): Windows Registry key path prefix.
           registry (Optional[WinRegistry]): Windows Registry.
+          registry_key (Optional[WinRegistryKey]): resolved Windows Registry key,
+              where the virtual key and its subkeys represent the resolved key
+              and its subkeys under the path of the virtual key, such as
+              HKEY_LOCAL_MACHINE\\Software\\Classes under HKEY_CLASSES_ROOT.
           relative_key_path (Optional[str]): relative Windows Registry key path.
         """
         super().__init__(
@@ -36,12 +41,13 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
             relative_key_path=relative_key_path,
         )
         self._name = name
-        self._registry = registry
-        self._registry_key = None
-        self._registry_subkeys_pending = False
+        self._registry = None if registry_key else registry
+        self._registry_key = registry_key
+        self._registry_subkeys_pending = bool(registry_key)
         self._subkeys = []
         self._subkeys_by_name = {}
         self._unresolved_version = None
+        self._wrap_registry_subkeys = bool(registry_key)
 
     @property
     def class_name(self):
@@ -103,13 +109,23 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
         return self._registry_key.offset
 
     def _AddRegistrySubkeys(self):
-        """Adds the subkeys of the resolved Windows Registry key, if pending."""
+        """Adds the subkeys of the resolved Windows Registry key, if pending.
+
+        If the virtual key was created with a resolved Windows Registry key, the
+        subkeys are wrapped in virtual keys, so that their paths are relative to
+        the virtual key and the (possibly shared) subkeys are not changed.
+        """
         if not self._registry_subkeys_pending:
             return
 
         self._registry_subkeys_pending = False
 
         for sub_registry_key in self._registry_key.GetSubkeys():
+            if self._wrap_registry_subkeys:
+                sub_registry_key = VirtualWinRegistryKey(
+                    sub_registry_key.name, registry_key=sub_registry_key
+                )
+
             self.AddSubkey(sub_registry_key.name, sub_registry_key)
 
     def _GetKeyFromRegistry(self):

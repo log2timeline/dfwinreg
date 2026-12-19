@@ -3,6 +3,7 @@
 
 import unittest
 
+from dfwinreg import fake
 from dfwinreg import registry
 from dfwinreg import virtual
 
@@ -495,6 +496,46 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
 
         with self.assertRaises(KeyError):
             virtual_key.AddSubkey("SUB", virtual.VirtualWinRegistryKey("SUB"))
+
+    def testWithRegistryKey(self):
+        """Tests a virtual key with a resolved Windows Registry key."""
+        registry_file = fake.FakeWinRegistryFile()
+        registry_file.AddKeyByPath("\\Classes", fake.FakeWinRegistryKey(".txt"))
+        registry_file.AddKeyByPath(
+            "\\Classes\\.txt", fake.FakeWinRegistryKey("ShellNew")
+        )
+        registry_file.Open(None)
+        registry_file.SetKeyPathPrefix("HKEY_LOCAL_MACHINE\\Software")
+
+        classes_key = registry_file.GetKeyByPath("\\Classes")
+        txt_key = classes_key.GetSubkeyByName(".txt")
+        self.assertEqual(txt_key.path, "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt")
+
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "HKEY_CLASSES_ROOT",
+            registry=registry.WinRegistry(),
+            registry_key=classes_key,
+            relative_key_path="HKEY_CLASSES_ROOT",
+        )
+        self.assertIsNone(virtual_key._registry)  # pylint: disable=protected-access
+        self.assertEqual(virtual_key.path, "HKEY_CLASSES_ROOT")
+        self.assertEqual(virtual_key.number_of_subkeys, 1)
+
+        sub_registry_key = virtual_key.GetSubkeyByName(".txt")
+        self.assertIsInstance(sub_registry_key, virtual.VirtualWinRegistryKey)
+        self.assertEqual(sub_registry_key.name, ".txt")
+        self.assertEqual(sub_registry_key.path, "HKEY_CLASSES_ROOT\\.txt")
+
+        sub_registry_key = virtual_key.GetSubkeyByPath(".txt\\ShellNew")
+        self.assertIsNotNone(sub_registry_key)
+        self.assertEqual(sub_registry_key.path, "HKEY_CLASSES_ROOT\\.txt\\ShellNew")
+
+        # The paths of the shared resolved keys are not changed.
+        self.assertEqual(txt_key.path, "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt")
+        self.assertEqual(
+            txt_key.GetSubkeyByName("ShellNew").path,
+            "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt\\ShellNew",
+        )
 
     def testUnresolvedKeyIsNotResolvedAgain(self):
         """Tests that an unresolvable key is looked up once per mapping."""

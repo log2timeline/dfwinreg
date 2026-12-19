@@ -11,6 +11,7 @@ from dfwinreg import interface
 from dfwinreg import regf
 from dfwinreg import registry
 from dfwinreg import registry_searcher
+from dfwinreg import virtual
 
 from tests import test_lib
 
@@ -203,6 +204,24 @@ class RegistryTest(test_lib.BaseTestCase):
 
     # pylint: disable=protected-access
 
+    def _CreateFakeClassesRootRegistry(self):
+        """Creates a Windows Registry with a fake SOFTWARE file with classes.
+
+        Returns:
+          WinRegistry: Windows Registry.
+        """
+        registry_file = fake.FakeWinRegistryFile()
+        registry_file.AddKeyByPath("\\Classes", fake.FakeWinRegistryKey(".txt"))
+        registry_file.AddKeyByPath(
+            "\\Classes\\.txt", fake.FakeWinRegistryKey("ShellNew")
+        )
+        registry_file.Open(None)
+
+        win_registry = registry.WinRegistry()
+        win_registry.MapFile("HKEY_LOCAL_MACHINE\\Software", registry_file)
+
+        return win_registry
+
     def testGetCachedFileByPath(self):
         """Tests the _GetCachedFileByPath function."""
         test_path = self._GetTestFilePath(["SYSTEM"])
@@ -372,16 +391,45 @@ class RegistryTest(test_lib.BaseTestCase):
         registry_key = win_registry._GetClassesRootVirtualKey("\\")
         self.assertIsNotNone(registry_key)
         self.assertEqual(registry_key.name, "HKEY_CLASSES_ROOT")
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT")
 
         registry_key = win_registry._GetClassesRootVirtualKey("\\.txt")
         self.assertIsNotNone(registry_key)
         self.assertEqual(registry_key.name, ".txt")
-        self.assertEqual(
-            registry_key.path, "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.txt"
-        )
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.txt")
 
         registry_key = win_registry._GetClassesRootVirtualKey("\\Bogus")
         self.assertIsNone(registry_key)
+
+        with self.assertRaises(RuntimeError):
+            win_registry._GetClassesRootVirtualKey(".txt")
+
+        with self.assertRaises(RuntimeError):
+            win_registry._GetClassesRootVirtualKey("")
+
+    def testGetClassesRootVirtualKeyWithFakeFile(self):
+        """Tests the _GetClassesRootVirtualKey function with a fake file."""
+        win_registry = self._CreateFakeClassesRootRegistry()
+
+        registry_key = win_registry._GetClassesRootVirtualKey("\\")
+        self.assertIsInstance(registry_key, virtual.VirtualWinRegistryKey)
+        self.assertEqual(registry_key.name, "HKEY_CLASSES_ROOT")
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT")
+
+        # The resolved key is not wrapped in a second virtual key.
+        self.assertIsInstance(registry_key._registry_key, fake.FakeWinRegistryKey)
+        self.assertEqual(registry_key.number_of_subkeys, 1)
+
+        registry_key = win_registry._GetClassesRootVirtualKey("\\.txt")
+        self.assertIsNotNone(registry_key)
+        self.assertEqual(registry_key.name, ".txt")
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.txt")
+
+        registry_key = win_registry._GetClassesRootVirtualKey("\\Bogus")
+        self.assertIsNone(registry_key)
+
+        with self.assertRaises(RuntimeError):
+            win_registry._GetClassesRootVirtualKey(".txt")
 
     def testGetKeyByPathFromFileWithKeyPathUpper(self):
         """Tests _GetKeyByPathFromFile does not upper-case a given key path."""
@@ -862,13 +910,12 @@ class RegistryTest(test_lib.BaseTestCase):
         registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT")
         self.assertIsNotNone(registry_key)
         self.assertEqual(registry_key.name, "HKEY_CLASSES_ROOT")
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT")
         self.assertEqual(registry_key.number_of_subkeys, 3329)
 
         registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.txt")
         self.assertIsNotNone(registry_key)
-        self.assertEqual(
-            registry_key.path, "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.txt"
-        )
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.txt")
 
         registry_value = registry_key.GetValueByName("PerceivedType")
         self.assertIsNotNone(registry_value)
@@ -877,15 +924,59 @@ class RegistryTest(test_lib.BaseTestCase):
         registry_key = win_registry.GetKeyByPath("HKCR\\.txt")
         self.assertIsNotNone(registry_key)
         self.assertEqual(registry_key.name, ".txt")
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.txt")
 
         # Test a non-existing key.
         registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\Bogus")
+        self.assertIsNone(registry_key)
+
+        # Test key paths with successive key path separators.
+        registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\\\.txt")
+        self.assertIsNone(registry_key)
+
+        registry_key = win_registry.GetKeyByPath(
+            "HKEY_LOCAL_MACHINE\\Software\\Classes\\\\.txt"
+        )
         self.assertIsNone(registry_key)
 
         # Test without a SOFTWARE Windows Registry file.
         win_registry = registry.WinRegistry()
 
         registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.txt")
+        self.assertIsNone(registry_key)
+
+    def testGetKeyByPathOnClassesRootWithFakeFile(self):
+        """Tests the GetKeyByPath function on HKEY_CLASSES_ROOT with a fake file."""
+        win_registry = self._CreateFakeClassesRootRegistry()
+
+        registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT")
+        self.assertIsNotNone(registry_key)
+        self.assertEqual(registry_key.name, "HKEY_CLASSES_ROOT")
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT")
+
+        registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.txt")
+        self.assertIsNotNone(registry_key)
+        self.assertEqual(registry_key.name, ".txt")
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.txt")
+
+        sub_registry_key = registry_key.GetSubkeyByName("ShellNew")
+        self.assertIsNotNone(sub_registry_key)
+        self.assertEqual(sub_registry_key.path, "HKEY_CLASSES_ROOT\\.txt\\ShellNew")
+
+        registry_key = win_registry.GetKeyByPath("HKCR\\.txt\\ShellNew")
+        self.assertIsNotNone(registry_key)
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.txt\\ShellNew")
+
+        # The key under HKEY_LOCAL_MACHINE keeps its own path.
+        registry_key = win_registry.GetKeyByPath(
+            "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt"
+        )
+        self.assertIsNotNone(registry_key)
+        self.assertEqual(
+            registry_key.path, "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt"
+        )
+
+        registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\Bogus")
         self.assertIsNone(registry_key)
 
     def testGetRegistryFileMappingOnNTUserDat(self):
@@ -1025,6 +1116,69 @@ class RegistryTest(test_lib.BaseTestCase):
         registry_key = classes_root_key.GetSubkeyByName(".txt")
         self.assertIsNotNone(registry_key)
         self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.txt")
+
+    def testGetRootKeyWithClassesRootWithFakeFile(self):
+        """Tests the GetRootKey function with HKEY_CLASSES_ROOT and a fake file."""
+        win_registry = self._CreateFakeClassesRootRegistry()
+
+        root_key = win_registry.GetRootKey()
+        self.assertIsNotNone(root_key)
+
+        classes_root_key = root_key.GetSubkeyByName("HKEY_CLASSES_ROOT")
+        self.assertIsNotNone(classes_root_key)
+        self.assertEqual(classes_root_key.name, "HKEY_CLASSES_ROOT")
+        self.assertEqual(classes_root_key.path, "HKEY_CLASSES_ROOT")
+
+        registry_key = classes_root_key.GetSubkeyByName(".txt")
+        self.assertIsNotNone(registry_key)
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.txt")
+
+        # The resolved key is not wrapped in a second virtual key.
+        self.assertIsInstance(classes_root_key._registry_key, fake.FakeWinRegistryKey)
+
+        sub_registry_key = registry_key.GetSubkeyByName("ShellNew")
+        self.assertIsNotNone(sub_registry_key)
+        self.assertEqual(sub_registry_key.path, "HKEY_CLASSES_ROOT\\.txt\\ShellNew")
+
+        # Walking HKEY_CLASSES_ROOT does not change the keys of the fake file.
+        registry_key = win_registry.GetKeyByPath(
+            "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt"
+        )
+        self.assertEqual(
+            registry_key.path, "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt"
+        )
+
+        sub_registry_key = registry_key.GetSubkeyByName("ShellNew")
+        self.assertEqual(
+            sub_registry_key.path,
+            "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt\\ShellNew",
+        )
+
+    def testFindOnClassesRootWithFakeFile(self):
+        """Tests WinRegistrySearcher.Find on HKEY_CLASSES_ROOT with a fake file."""
+        win_registry = self._CreateFakeClassesRootRegistry()
+
+        find_specs = [
+            registry_searcher.FindSpec(
+                key_path="HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt"
+            ),
+            registry_searcher.FindSpec(key_path="HKEY_CLASSES_ROOT\\.txt"),
+        ]
+
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+        key_paths = sorted(searcher.Find(find_specs=find_specs))
+        self.assertEqual(
+            key_paths,
+            [
+                "HKEY_CLASSES_ROOT\\.txt",
+                "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt",
+            ],
+        )
+
+        for key_path in key_paths:
+            registry_key = searcher.GetKeyByPath(key_path)
+            self.assertIsNotNone(registry_key)
+            self.assertEqual(registry_key.path, key_path)
 
     def testGetRootKeyDoesNotCreateReferenceCycle(self):
         """Tests that GetRootKey does not keep WinRegistry alive via a cycle."""

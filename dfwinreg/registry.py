@@ -273,8 +273,14 @@ class WinRegistry:
         Returns:
           WinRegistryKey: the classes root Windows Registry key or None if not
               available.
+
+        Raises:
+          RuntimeError: if the key path suffix is not supported.
         """
-        relative_key_path = key_path_suffix.strip(definitions.KEY_PATH_SEPARATOR)
+        if not key_path_suffix or key_path_suffix[0] != definitions.KEY_PATH_SEPARATOR:
+            raise RuntimeError(f"Unsupported key path suffix: {key_path_suffix:s}")
+
+        relative_key_path = key_path_suffix[1:]
         if not relative_key_path:
             classes_key = self._GetKeyByPathFromFile(
                 self._LOCAL_MACHINE_SOFTWARE_CLASSES_KEY_PATH
@@ -284,14 +290,24 @@ class WinRegistry:
 
             return virtual.VirtualWinRegistryKey(
                 "HKEY_CLASSES_ROOT",
-                registry=self,
-                relative_key_path=self._LOCAL_MACHINE_SOFTWARE_CLASSES_KEY_PATH,
+                registry_key=classes_key,
+                relative_key_path="HKEY_CLASSES_ROOT",
             )
 
         key_path = definitions.KEY_PATH_SEPARATOR.join(
             [self._LOCAL_MACHINE_SOFTWARE_CLASSES_KEY_PATH, relative_key_path]
         )
-        return self._GetKeyByPathFromFile(key_path)
+        registry_key = self._GetKeyByPathFromFile(key_path)
+        if not registry_key:
+            return None
+
+        return virtual.VirtualWinRegistryKey(
+            registry_key.name,
+            registry_key=registry_key,
+            relative_key_path=key_paths.JoinKeyPath(
+                ["HKEY_CLASSES_ROOT", relative_key_path]
+            ),
+        )
 
     def _GetFileByPath(self, key_path_upper):
         """Retrieves a Windows Registry file for a specific path.
