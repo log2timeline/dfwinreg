@@ -42,14 +42,6 @@ class KeyPathTest(test_lib.BaseTestCase):
         "a b",
     ]
 
-    def testJoinKeyPath(self):
-        """Tests the JoinKeyPath function."""
-        self.assertEqual(key_paths.JoinKeyPath(["", "Key"]), "\\Key")
-        self.assertEqual(
-            key_paths.JoinKeyPath(["HKEY_LOCAL_MACHINE", "Key"]),
-            "HKEY_LOCAL_MACHINE\\Key",
-        )
-
     def testAppendKeyPathSegment(self):
         """Tests the AppendKeyPathSegment function against JoinKeyPath."""
         for parent in self._PARENTS:
@@ -106,11 +98,19 @@ class KeyPathTest(test_lib.BaseTestCase):
         self.assertEqual(key_paths.AppendPathSegment("", "A"), "A")
         self.assertEqual(key_paths.AppendPathSegment("A", "B"), "A\\B")
 
+    def testJoinKeyPath(self):
+        """Tests the JoinKeyPath function."""
+        self.assertEqual(key_paths.JoinKeyPath(["", "Key"]), "\\Key")
+        self.assertEqual(
+            key_paths.JoinKeyPath(["HKEY_LOCAL_MACHINE", "Key"]),
+            "HKEY_LOCAL_MACHINE\\Key",
+        )
+
     def testSplitKeyPath(self):
         """Tests the SplitKeyPath function."""
         expected_path_segments = ["HKEY_CURRENT_USER", "Software", "Microsoft"]
         path_segments = key_paths.SplitKeyPath(
-            "HKEY_CURRENT_USER\\Software\\Microsoft", "\\"
+            "HKEY_CURRENT_USER\\Software\\Microsoft", path_separator="\\"
         )
         self.assertEqual(path_segments, expected_path_segments)
 

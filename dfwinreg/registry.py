@@ -11,6 +11,8 @@ class WinRegistryFileMapping:
 
     Attributes:
       key_path_prefix (str): Windows Registry key path prefix.
+      key_path_prefix_upper (str): Windows Registry key path prefix, in upper
+          case.
       unique_key_paths (list[str]): key paths unique to the Windows Registry file.
       windows_path (str): Windows path to the Windows Registry file, such as:
           C:\\Windows\\System32\\config\\SYSTEM
@@ -159,9 +161,9 @@ class WinRegistry:
         """
         super().__init__()
         self._ascii_codepage = ascii_codepage
+        self._mapped_version = 0
         self._registry_file_reader = registry_file_reader
         self._registry_files = {}
-        self._mapped_version = 0
         self._root_key = None
         self._user_registry_files = {}
 
@@ -185,11 +187,11 @@ class WinRegistry:
               a resolved root key alias.
 
         Returns:
-          tuple: consist:
+          tuple: containing:
 
-            str: key path prefix
-            WinRegistryFile: corresponding Windows Registry file or None if not
-                available.
+          * str: key path prefix.
+          * WinRegistryFile: corresponding Windows Registry file or None if not
+              available.
         """
         longest_key_path_prefix_upper = ""
         longest_key_path_prefix_length = len(longest_key_path_prefix_upper)
@@ -246,8 +248,8 @@ class WinRegistry:
               a resolved root key alias.
 
         Returns:
-          tuple[st, WinRegistryFile]: upper case key path prefix and corresponding
-              Windows Registry file or None if not available.
+          tuple[str, WinRegistryFile]: upper case key path prefix and
+              corresponding Windows Registry file or None if not available.
         """
         key_path_prefix, cached_registry_file = self._GetCachedFileByPath(
             key_path_upper
@@ -391,7 +393,7 @@ class WinRegistry:
         return self._root_key
 
     def _GetUserFileByPath(self, path):
-        """Retrieves an user Windows Registry file for a specific path.
+        """Retrieves a user Windows Registry file for a specific path.
 
         Args:
           path (str): path of the user Windows Registry file.
@@ -566,9 +568,13 @@ class WinRegistry:
         # The root key path is already in upper case.
         key_path_upper = key_path.upper()
 
-        registry_key = self._GetKeyByPathFromFile(key_path, key_path_upper)
+        registry_key = self._GetKeyByPathFromFile(
+            key_path, key_path_upper=key_path_upper
+        )
         if not registry_key:
-            registry_key = self._GetVirtualKeyByPath(key_path, key_path_upper)
+            registry_key = self._GetVirtualKeyByPath(
+                key_path, key_path_upper=key_path_upper
+            )
 
         return registry_key
 

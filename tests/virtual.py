@@ -386,16 +386,6 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         registry_value = virtual_key.GetValueByName("")
         self.assertIsNone(registry_value)
 
-    def testGetValueByNameWithMappedRegistry(self):
-        """Tests the GetValueByName function with a mapped registry."""
-        win_registry = self._CreateTestRegistryWithMappedFile()
-
-        mapped_key = win_registry.GetKeyByPath("HKEY_LOCAL_MACHINE\\System")
-        self.assertIsNotNone(mapped_key)
-
-        registry_value = mapped_key.GetValueByName("")
-        self.assertIsNone(registry_value)
-
     def testGetValueByNameWithErrorRegistry(self):
         """Tests the GetValueByName function with a registry that fails."""
         test_win_registry = ErrorWinRegistry()
@@ -406,6 +396,16 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         )
 
         registry_value = registry_key.GetValueByName("")
+        self.assertIsNone(registry_value)
+
+    def testGetValueByNameWithMappedRegistry(self):
+        """Tests the GetValueByName function with a mapped registry."""
+        win_registry = self._CreateTestRegistryWithMappedFile()
+
+        mapped_key = win_registry.GetKeyByPath("HKEY_LOCAL_MACHINE\\System")
+        self.assertIsNotNone(mapped_key)
+
+        registry_value = mapped_key.GetValueByName("")
         self.assertIsNone(registry_value)
 
     def testGetValues(self):
@@ -430,44 +430,6 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
 
         values = list(mapped_key.GetValues())
         self.assertEqual(len(values), 0)
-
-    def testUnresolvedKeyIsNotResolvedAgain(self):
-        """Tests that an unresolvable key is looked up once per mapping."""
-        win_registry = CountingWinRegistry()
-        virtual_key = win_registry.GetRootKey().GetSubkeyByName("HKEY_USERS")
-        self.assertIsNotNone(virtual_key)
-
-        win_registry.number_of_lookups = 0
-        for _ in range(5):
-            self.assertIsNone(virtual_key.offset)
-            self.assertEqual(virtual_key.number_of_values, 0)
-            self.assertEqual(virtual_key.number_of_subkeys, 0)
-            self.assertEqual(list(virtual_key.GetSubkeys()), [])
-
-        self.assertEqual(win_registry.number_of_lookups, 1)
-
-    def testUnresolvedKeyResolvedAfterMapping(self):
-        """Tests that a key is resolved when its hive is mapped later."""
-        test_path = self._GetTestFilePath(["SYSTEM"])
-        self._SkipIfPathNotExists(test_path)
-
-        win_registry = CountingWinRegistry(
-            registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
-        )
-        system_key = (
-            win_registry.GetRootKey()
-            .GetSubkeyByName("HKEY_LOCAL_MACHINE")
-            .GetSubkeyByName("System")
-        )
-        self.assertIsInstance(system_key, virtual.VirtualWinRegistryKey)
-
-        self.assertIsNone(system_key.offset)
-        self.assertEqual(system_key.number_of_subkeys, 0)
-
-        win_registry.OpenAndMapFile(test_path)
-
-        self.assertIsNotNone(system_key.offset)
-        self.assertEqual(system_key.number_of_subkeys, 9)
 
     def testSubkeysAreWrappedLazily(self):
         """Tests that the subkeys are only added when they are needed."""
@@ -513,6 +475,44 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
 
         with self.assertRaises(KeyError):
             virtual_key.AddSubkey("SUB", virtual.VirtualWinRegistryKey("SUB"))
+
+    def testUnresolvedKeyIsNotResolvedAgain(self):
+        """Tests that an unresolvable key is looked up once per mapping."""
+        win_registry = CountingWinRegistry()
+        virtual_key = win_registry.GetRootKey().GetSubkeyByName("HKEY_USERS")
+        self.assertIsNotNone(virtual_key)
+
+        win_registry.number_of_lookups = 0
+        for _ in range(5):
+            self.assertIsNone(virtual_key.offset)
+            self.assertEqual(virtual_key.number_of_values, 0)
+            self.assertEqual(virtual_key.number_of_subkeys, 0)
+            self.assertEqual(list(virtual_key.GetSubkeys()), [])
+
+        self.assertEqual(win_registry.number_of_lookups, 1)
+
+    def testUnresolvedKeyResolvedAfterMapping(self):
+        """Tests that a key is resolved when its hive is mapped later."""
+        test_path = self._GetTestFilePath(["SYSTEM"])
+        self._SkipIfPathNotExists(test_path)
+
+        win_registry = CountingWinRegistry(
+            registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
+        )
+        system_key = (
+            win_registry.GetRootKey()
+            .GetSubkeyByName("HKEY_LOCAL_MACHINE")
+            .GetSubkeyByName("System")
+        )
+        self.assertIsInstance(system_key, virtual.VirtualWinRegistryKey)
+
+        self.assertIsNone(system_key.offset)
+        self.assertEqual(system_key.number_of_subkeys, 0)
+
+        win_registry.OpenAndMapFile(test_path)
+
+        self.assertIsNotNone(system_key.offset)
+        self.assertEqual(system_key.number_of_subkeys, 9)
 
 
 if __name__ == "__main__":

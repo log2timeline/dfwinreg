@@ -4,26 +4,28 @@
 import unittest
 import warnings
 
-from dfdatetime import decorators
+from dfwinreg import decorators
+
+from tests import test_lib
 
 
 class TestClass:
     """Class for testing deprecated decorator."""
-
-    def Method(self):
-        """Test method."""
-        return "result"
 
     @decorators.deprecated
     def DeprecatedMethod(self):
         """Deprecated test method."""
         return "deprecated_result"
 
+    def Method(self):
+        """Test method."""
+        return "result"
 
-class DeprecatedTest(unittest.TestCase):
+
+class DeprecatedTest(test_lib.BaseTestCase):
     """Tests for the deprecated decorator."""
 
-    def test_deprecated(self):
+    def testDeprecated(self):
         """Tests the deprecated decorator."""
         test_object = TestClass()
 

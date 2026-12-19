@@ -69,11 +69,11 @@ class TestWinRegistryKeyPathPrefixMismatch(registry.WinRegistry):
               a resolved root key alias.
 
         Returns:
-          tuple: consists:
+          tuple: containing:
 
-            str: upper case key path prefix
-            WinRegistryFile: corresponding Windows Registry file or None if not
-                available.
+          * str: upper case key path prefix.
+          * WinRegistryFile: corresponding Windows Registry file or None if not
+              available.
         """
         _, registry_file = super()._GetFileByPath(key_path_upper)
         return "BOGUS", registry_file
@@ -285,10 +285,12 @@ class RegistryTest(test_lib.BaseTestCase):
             """File reader that counts opens of NTUSER.DAT."""
 
             def __init__(self):
+                """Initializes a counting file reader."""
                 super().__init__()
                 self.ntuser_open_count = 0
 
             def Open(self, path, ascii_codepage="cp1252"):
+                """Opens the Windows Registry file specified by the path."""
                 if path.upper().endswith("NTUSER.DAT"):
                     self.ntuser_open_count += 1
                     path = ntuser_test_path

@@ -41,7 +41,7 @@ class TestREGFWinRegistryFileWithCurrentControlSet(regf.REGFWinRegistryFile):
     """REGF Windows Registry file that contains a CurrentControlSet key."""
 
     def _GetKeyByPathFromFile(self, relative_key_path):
-        """Retrieves the key for a specific path form the Windows Registry file.
+        """Retrieves the key for a specific path from the Windows Registry file.
 
         Args:
           relative_key_path (str): Windows Registry key path relative to the file.
@@ -965,58 +965,6 @@ class REGFWinRegistryValueTest(test_lib.BaseTestCase):
             finally:
                 registry_file.Close()
 
-    def testGetDataAsObjectReadsTypeOnce(self):
-        """Tests GetDataAsObject reads the value type once."""
-
-        class CountingValue:
-            """Fake pyregf value that counts reads of the type."""
-
-            # pylint: disable=invalid-name
-
-            name = "Test"
-
-            def __init__(self, value_type):
-                """Initializes a counting fake value."""
-                super().__init__()
-                self._value_type = value_type
-                self.type_reads = 0
-
-            @property
-            def type(self):
-                """str: value type."""
-                self.type_reads += 1
-                return self._value_type
-
-            def get_data_as_integer(self):
-                """Retrieves the data as an integer."""
-                return 1
-
-            def get_data_as_multi_string(self):
-                """Retrieves the data as a multi string."""
-                return ["a"]
-
-            def get_data_as_string(self):
-                """Retrieves the data as a string."""
-                return "a"
-
-            @property
-            def data(self):
-                """bytes: value data."""
-                return b"a"
-
-        expected_values = (
-            ("REG_SZ", "a"),
-            ("REG_DWORD", 1),
-            ("REG_MULTI_SZ", ["a"]),
-            ("REG_BINARY", b"a"),
-        )
-        for value_type, expected_data in expected_values:
-            fake_value = CountingValue(getattr(definitions, value_type))
-            registry_value = regf.REGFWinRegistryValue(fake_value)
-
-            self.assertEqual(registry_value.GetDataAsObject(), expected_data)
-            self.assertEqual(fake_value.type_reads, 1)
-
     def testGetDataAsObject(self):
         """Tests the GetDataAsObject function."""
         test_path = self._GetTestFilePath(["NTUSER.DAT"])
@@ -1080,6 +1028,58 @@ class REGFWinRegistryValueTest(test_lib.BaseTestCase):
 
             finally:
                 registry_file.Close()
+
+    def testGetDataAsObjectReadsTypeOnce(self):
+        """Tests GetDataAsObject reads the value type once."""
+
+        class CountingValue:
+            """Fake pyregf value that counts reads of the type."""
+
+            # pylint: disable=invalid-name
+
+            name = "Test"
+
+            def __init__(self, value_type):
+                """Initializes a counting fake value."""
+                super().__init__()
+                self._value_type = value_type
+                self.type_reads = 0
+
+            @property
+            def data(self):
+                """bytes: value data."""
+                return b"a"
+
+            @property
+            def type(self):
+                """int: value type."""
+                self.type_reads += 1
+                return self._value_type
+
+            def get_data_as_integer(self):
+                """Retrieves the data as an integer."""
+                return 1
+
+            def get_data_as_multi_string(self):
+                """Retrieves the data as a multi string."""
+                return ["a"]
+
+            def get_data_as_string(self):
+                """Retrieves the data as a string."""
+                return "a"
+
+        expected_values = (
+            ("REG_SZ", "a"),
+            ("REG_DWORD", 1),
+            ("REG_MULTI_SZ", ["a"]),
+            ("REG_BINARY", b"a"),
+        )
+        for value_type, expected_data in expected_values:
+            fake_value = CountingValue(getattr(definitions, value_type))
+            registry_value = regf.REGFWinRegistryValue(fake_value)
+
+            self.assertEqual(registry_value.GetDataAsObject(), expected_data)
+            self.assertEqual(fake_value.type_reads, 1)
 
 
 if __name__ == "__main__":

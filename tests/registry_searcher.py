@@ -137,7 +137,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertFalse(result)
 
     def testCompareWithKeyPathSegment(self):
-        """Test the _CompareWithKeyPathSegment function."""
+        """Tests the _CompareWithKeyPathSegment function."""
         find_spec = registry_searcher.FindSpec(
             key_path="HKEY_CURRENT_USER\\Software\\Microsoft"
         )
@@ -164,7 +164,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertFalse(result)
 
     def testAtLastKeyPathSegment(self):
-        """Test the AtLastKeyPathSegment function."""
+        """Tests the AtLastKeyPathSegment function."""
         find_spec = registry_searcher.FindSpec()
 
         result = find_spec.AtLastKeyPathSegment(2)
@@ -196,7 +196,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertTrue(result)
 
     def testCompareKeyPath(self):
-        """Test the CompareKeyPath function."""
+        """Tests the CompareKeyPath function."""
         registry_key = fake.FakeWinRegistryKey(
             "Microsoft",
             key_path_prefix="HKEY_CURRENT_USER\\Software",
@@ -218,7 +218,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertFalse(result)
 
     def testCompareNameWithKeyPathSegment(self):
-        """Test the CompareNameWithKeyPathSegment function."""
+        """Tests the CompareNameWithKeyPathSegment function."""
         registry_key = fake.FakeWinRegistryKey(
             "Microsoft",
             key_path_prefix="HKEY_CURRENT_USER\\Software",
@@ -243,7 +243,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertFalse(result)
 
     def testCompareValueName(self):
-        """Test the CompareValueName function."""
+        """Tests the CompareValueName function."""
         registry_key = fake.FakeWinRegistryKey(
             "Microsoft",
             key_path_prefix="HKEY_CURRENT_USER\\Software",
@@ -272,7 +272,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertFalse(result)
 
     def testHasKeyPath(self):
-        """Test the HasKeyPath function."""
+        """Tests the HasKeyPath function."""
         find_spec = registry_searcher.FindSpec()
 
         result = find_spec.HasKeyPath()
@@ -286,7 +286,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertTrue(result)
 
     def testIsLastKeyPathSegment(self):
-        """Test the IsLastKeyPathSegment function."""
+        """Tests the IsLastKeyPathSegment function."""
         find_spec = registry_searcher.FindSpec(
             key_path="HKEY_CURRENT_USER\\Software\\Microsoft"
         )

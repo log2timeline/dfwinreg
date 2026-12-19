@@ -25,7 +25,7 @@ class FindSpec:
               where None indicates no preference. The key path should be defined
               relative to the root of the Windows Registry. Note that the string
               will be split into segments based on the key path segment separator.
-          key_path_glob (Optional[str:list[str]]): key path glob or key path glob
+          key_path_glob (Optional[str|list[str]]): key path glob or key path glob
               segments, where None indicates no preference. The key path glob
               should be defined relative to the root of the Windows Registry. The
               default is None. Note that the string will be split into segments
@@ -231,7 +231,7 @@ class FindSpec:
         return result
 
     def AtLastKeyPathSegment(self, segment_index):
-        """Determines if the a key path segment is the last one or greater.
+        """Determines if a key path segment is the last one or greater.
 
         Args:
           segment_index (int): index of the key path segment.
@@ -331,10 +331,10 @@ class FindSpec:
         return bool(self._key_path_segments)
 
     def IsLastKeyPathSegment(self, segment_index):
-        """Determines if the a key path segment is the last one.
+        """Determines if a key path segment is the last one.
 
         Args:
-          segment_index (int): index of the key path path segment.
+          segment_index (int): index of the key path segment.
 
         Returns:
           bool: True if at maximum depth, False if not.
@@ -438,7 +438,7 @@ class WinRegistrySearcher:
         """Searches for matching keys within the Windows Registry.
 
         Args:
-          find_specs (list[FindSpec]): find specifications. where None
+          find_specs (Optional[list[FindSpec]]): find specifications, where None
               will return all allocated Windows Registry keys.
 
         Yields:

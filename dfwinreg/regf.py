@@ -23,8 +23,8 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         """
         super().__init__(ascii_codepage=ascii_codepage, key_path_prefix=key_path_prefix)
         self._emulate_virtual_keys = False
-        self._key_helper = REGFWinRegistryKeyHelper()
         self._file_object = None
+        self._key_helper = REGFWinRegistryKeyHelper()
         self._regf_file = pyregf.file()
         self._regf_file.set_ascii_codepage(ascii_codepage)
 
@@ -59,7 +59,7 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         return self._GetKeyByPathFromFile(f"\\ControlSet{control_set:03d}")
 
     def _GetKeyByPathFromFile(self, relative_key_path):
-        """Retrieves the key for a specific path form the Windows Registry file.
+        """Retrieves the key for a specific path from the Windows Registry file.
 
         Args:
           relative_key_path (str): Windows Registry key path relative to the file.
@@ -297,20 +297,11 @@ class REGFWinRegistryKey(interface.WinRegistryKey):
                 self._key_path_prefix, relative_key_path, pyregf_key
             )
 
-    def GetValues(self):
-        """Retrieves all values within the key.
-
-        Yields:
-          WinRegistryValue: Windows Registry value.
-        """
-        for pyregf_value in self._pyregf_key.values:
-            yield REGFWinRegistryValue(pyregf_value)
-
     def GetValueByName(self, name):
         """Retrieves a value by name.
 
         Args:
-          name (str): name of the value.
+          name (str): name of the value or an empty string for the default value.
 
         Returns:
           WinRegistryValue: Windows Registry value or None if not found.
@@ -321,12 +312,21 @@ class REGFWinRegistryKey(interface.WinRegistryKey):
 
         return REGFWinRegistryValue(pyregf_value)
 
+    def GetValues(self):
+        """Retrieves all values within the key.
+
+        Yields:
+          WinRegistryValue: Windows Registry value.
+        """
+        for pyregf_value in self._pyregf_key.values:
+            yield REGFWinRegistryValue(pyregf_value)
+
 
 class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
     """Implementation of a virtual Windows Registry key using pyregf.
 
-    Virtual Windows Registry key are used to handle keys that do not exist on-disk but
-    do exist at run-time, like HKEY_LOCAL_MACHINE\\System\\CurrentControlSet.
+    Virtual Windows Registry keys are used to handle keys that do not exist on-disk but
+    do exist at run-time, such as HKEY_LOCAL_MACHINE\\System\\CurrentControlSet.
     """
 
     def __init__(
@@ -375,7 +375,7 @@ class VirtualREGFWinRegistryKey(REGFWinRegistryKey):
         Args:
           name (str): name of the Windows Registry subkey.
 
-        Raises:
+        Returns:
           tuple[str, pyregf.key]: name and pyregf key object of the virtual subkey.
         """
         lookup_name = name.upper()
@@ -617,7 +617,7 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
         relative_key_path_upper = relative_key_path.upper()
         for virtual_key_path in self._virtual_keys_by_path:
             # Note that the virtual key path starts with a key path segment
-            # separator # but relative key path does not.
+            # separator but relative key path does not.
             virtual_key_path_length = len(virtual_key_path) - 1
             if relative_key_path_upper.startswith(
                 virtual_key_path[1:]
@@ -649,9 +649,6 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
 class REGFWinRegistryValue(interface.WinRegistryValue):
     """Implementation of a Windows Registry value using pyregf."""
 
-    # Note that missing-return-doc is broken for pylint 1.7.x
-    # pylint: disable=missing-return-doc
-
     def __init__(self, pyregf_value):
         """Initializes a Windows Registry value.
 
@@ -661,8 +658,6 @@ class REGFWinRegistryValue(interface.WinRegistryValue):
         super().__init__()
         self._pyregf_value = pyregf_value
 
-    # Pylint 1.7.x seems to be get confused about properties.
-    # pylint: disable=missing-return-type-doc
     @property
     def data(self):
         """bytes: value data as a byte string.

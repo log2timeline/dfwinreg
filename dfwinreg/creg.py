@@ -21,8 +21,9 @@ class CREGWinRegistryFile(interface.WinRegistryFile):
           key_path_prefix (Optional[str]): Windows Registry key path prefix.
         """
         super().__init__(ascii_codepage=ascii_codepage, key_path_prefix=key_path_prefix)
-        self._file_object = None
         self._creg_file = pycreg.file()
+        self._file_object = None
+
         self._creg_file.set_ascii_codepage(ascii_codepage)
 
     def Close(self):
@@ -256,9 +257,6 @@ class CREGWinRegistryKey(interface.WinRegistryKey):
 class CREGWinRegistryValue(interface.WinRegistryValue):
     """Implementation of a Windows Registry value using pycreg."""
 
-    # Note that missing-return-doc is broken for pylint 1.7.x
-    # pylint: disable=missing-return-doc
-
     def __init__(self, pycreg_value):
         """Initializes a Windows Registry value.
 
@@ -268,8 +266,6 @@ class CREGWinRegistryValue(interface.WinRegistryValue):
         super().__init__()
         self._pycreg_value = pycreg_value
 
-    # Pylint 1.7.x seems to be get confused about properties.
-    # pylint: disable=missing-return-type-doc
     @property
     def data(self):
         """bytes: value data as a byte string.
