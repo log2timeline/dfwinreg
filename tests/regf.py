@@ -36,6 +36,22 @@ class FakePyREGFKey:
         """
         return None
 
+    def get_sub_key_by_name(self, name):
+        """Retrieves a specific sub key by name.
+
+        Returns:
+          pyregf.key: sub key, which will be None for testing.
+        """
+        return None
+
+    def get_sub_key_by_path(self, key_path):
+        """Raises OSError when retrieving a sub key by path.
+
+        Raises:
+          OSError: always, for testing.
+        """
+        raise OSError("raised for testing purposes.")
+
 
 class TestREGFWinRegistryFileWithCurrentControlSet(regf.REGFWinRegistryFile):
     """REGF Windows Registry file that contains a CurrentControlSet key."""
@@ -102,7 +118,12 @@ class FakePyREGFSelectValue:
 
         Returns:
           int: integer value.
+
+        Raises:
+          OSError: if the value is configured to fail.
         """
+        if isinstance(self._integer, Exception):
+            raise self._integer
         return self._integer
 
 
@@ -154,10 +175,17 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
         def GetKeyByPathFromFile(relative_key_path):
             requested_paths.append(relative_key_path)
             if relative_key_path == "\\Select":
+                if select_values is None:
+                    return None
                 return FakePyREGFSelectKey(select_values)
             return relative_key_path
 
         setattr(registry_file, "_GetKeyByPathFromFile", GetKeyByPathFromFile)
+
+        # Missing Select key.
+        select_values = None
+        result = registry_file._GetCurrentControlSetKey()
+        self.assertIsNone(result)
 
         select_values = {"Current": 2, "Default": 1}
         result = registry_file._GetCurrentControlSetKey()
@@ -173,6 +201,11 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
         select_values = {"Current": 0, "Default": 1000, "LastKnownGood": 3}
         result = registry_file._GetCurrentControlSetKey()
         self.assertEqual(result, "\\ControlSet003")
+
+        # An unreadable Current value must fall back to Default.
+        select_values = {"Current": OSError("corrupt"), "Default": 1}
+        result = registry_file._GetCurrentControlSetKey()
+        self.assertEqual(result, "\\ControlSet001")
 
         # No valid value.
         select_values = {"Current": 0, "Default": 1000}
@@ -245,6 +278,13 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
 
                 with self.assertRaises(ValueError):
                     registry_file.AddVirtualKey("\\VirtualKey", pyregf_key)
+
+                # Direct GetKeyByPath on a non-root parent must expose its virtual
+                # subkeys.
+                registry_file.AddVirtualKey("\\Select\\VirtualChild", pyregf_key)
+                select_key = registry_file.GetKeyByPath("\\Select")
+                self.assertIsInstance(select_key, regf.VirtualREGFWinRegistryKey)
+                self.assertIsNotNone(select_key.GetSubkeyByName("VirtualChild"))
 
             finally:
                 registry_file.Close()
@@ -380,6 +420,12 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
                 registry_key = registry_file.GetKeyByPath("ControlSet001")
                 self.assertIsNone(registry_key)
 
+                # Prefix must match on a path-segment boundary.
+                registry_key = registry_file.GetKeyByPath(
+                    "HKEY_LOCAL_MACHINE\\SystemControlSet001"
+                )
+                self.assertIsNone(registry_key)
+
                 registry_key = registry_file.GetKeyByPath("\\CurrentControlSet")
                 self.assertIsNotNone(registry_key)
                 self.assertEqual(registry_key.name, "CurrentControlSet")
@@ -499,6 +545,11 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
                 with self.assertRaises(IndexError):
                     registry_key.GetSubkeyByIndex(-1)
 
+                # Constructing REGFWinRegistryKey with default key_helper=None must
+                # still support subkey lookups.
+                standalone_key = regf.REGFWinRegistryKey(registry_key._pyregf_key)
+                self.assertEqual(standalone_key.GetSubkeyByIndex(0).name, key_name)
+
             finally:
                 registry_file.Close()
 
@@ -555,6 +606,10 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
                 key_path = "Software\\Bogus"
                 sub_registry_key = registry_key.GetSubkeyByPath(key_path)
                 self.assertIsNone(sub_registry_key)
+
+                # OSError from pyregf must return None.
+                failing_key = regf.REGFWinRegistryKey(FakePyREGFKey())
+                self.assertIsNone(failing_key.GetSubkeyByPath("Software"))
 
             finally:
                 registry_file.Close()
@@ -666,7 +721,47 @@ class VirtualREGFWinRegistryKeyTest(test_lib.BaseTestCase):
     # pylint: disable=protected-access
 
     # TODO: add tests for _GetVirtualSubKeyByName
-    # TODO: add tests for AddVirtualSubKey
+
+    def testAddVirtualSubKey(self):
+        """Tests the AddVirtualSubKey function."""
+        test_path = self._GetTestFilePath(["SYSTEM"])
+        self._SkipIfPathNotExists(test_path)
+
+        registry_file = regf.REGFWinRegistryFile()
+
+        with open(test_path, "rb") as file_object:
+            registry_file.Open(file_object)
+            registry_file.AddCurrentControlSetKey()
+
+            try:
+                registry_key = registry_file.GetKeyByPath("\\")
+                self.assertIsNotNone(registry_key)
+                self.assertIsInstance(registry_key, regf.VirtualREGFWinRegistryKey)
+
+                sub_pyregf_key = registry_file._regf_file.get_key_by_path(
+                    "\\ControlSet001"
+                )
+                registry_key.AddVirtualSubKey("VirtualSubKey", sub_pyregf_key)
+
+                with self.assertRaises(ValueError):
+                    registry_key.AddVirtualSubKey("VirtualSubKey", sub_pyregf_key)
+
+                # Shadowing an existing physical subkey must not duplicate it or
+                # inflate number_of_subkeys.
+                expected_count = registry_key.number_of_subkeys
+                registry_key.AddVirtualSubKey("Select", sub_pyregf_key)
+                self.assertEqual(registry_key.number_of_subkeys, expected_count)
+
+                subkey_names = [subkey.name for subkey in registry_key.GetSubkeys()]
+                self.assertEqual(len(subkey_names), expected_count)
+                self.assertEqual(subkey_names.count("Select"), 1)
+                for index, expected_name in enumerate(subkey_names):
+                    self.assertEqual(
+                        registry_key.GetSubkeyByIndex(index).name, expected_name
+                    )
+
+            finally:
+                registry_file.Close()
 
     def testGetSubkeyByIndex(self):
         """Tests the GetSubkeyByIndex function."""
@@ -783,6 +878,18 @@ class VirtualREGFWinRegistryKeyTest(test_lib.BaseTestCase):
                 self.assertIsNotNone(sub_registry_key)
                 self.assertEqual(sub_registry_key.name, "CurrentControlSet")
                 self.assertIsInstance(sub_registry_key, regf.VirtualREGFWinRegistryKey)
+
+                # Trailing backslash on a virtual key must still resolve it.
+                sub_registry_key = registry_key.GetSubkeyByPath("\\CurrentControlSet\\")
+                self.assertIsNotNone(sub_registry_key)
+                self.assertEqual(sub_registry_key.name, "CurrentControlSet")
+
+                # Empty path returns None.
+                self.assertIsNone(registry_key.GetSubkeyByPath(""))
+
+                # OSError from a virtual subkey returns None.
+                registry_key.AddVirtualSubKey("FailingVirtual", FakePyREGFKey())
+                self.assertIsNone(registry_key.GetSubkeyByPath("\\FailingVirtual\\Sub"))
 
                 sub_registry_key = registry_key.GetSubkeyByPath(
                     "\\CurrentControlSet\\Enum"
@@ -962,6 +1069,10 @@ class REGFWinRegistryValueTest(test_lib.BaseTestCase):
                 with self.assertRaises(errors.WinRegistryValueError):
                     _ = registry_value.data
 
+                registry_value._pyregf_value = FakePyREGFValue(name=None)
+                with self.assertRaises(errors.WinRegistryValueError):
+                    _ = registry_value.data
+
             finally:
                 registry_file.Close()
 
@@ -998,6 +1109,10 @@ class REGFWinRegistryValueTest(test_lib.BaseTestCase):
                 registry_value._pyregf_value = FakePyREGFValue(
                     value_type="REG_MULTI_SZ"
                 )
+                with self.assertRaises(errors.WinRegistryValueError):
+                    registry_value.GetDataAsObject()
+
+                registry_value._pyregf_value = FakePyREGFValue(name=None)
                 with self.assertRaises(errors.WinRegistryValueError):
                     registry_value.GetDataAsObject()
 

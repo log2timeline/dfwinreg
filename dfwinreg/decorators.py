@@ -8,7 +8,6 @@ def deprecated(function):  # pylint: disable=invalid-name
 
     def IssueDeprecationWarning(*args, **kwargs):
         """Issue a deprecation warning."""
-        warnings.simplefilter("default", DeprecationWarning)
         warnings.warn(
             f"Call to deprecated function: {function.__name__:s}.",
             category=DeprecationWarning,

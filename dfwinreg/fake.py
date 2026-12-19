@@ -1,12 +1,7 @@
 """Fake Windows Registry objects implementation."""
 
-import collections
-import os
-
 from dfdatetime import filetime as dfdatetime_filetime
 from dfdatetime import semantic_time as dfdatetime_semantic_time
-
-from dtfabric.runtime import fabric as dtfabric_fabric
 
 from dfwinreg import definitions
 from dfwinreg import errors
@@ -44,7 +39,9 @@ class FakeWinRegistryFile(interface.WinRegistryFile):
             )
 
         if not self._root_key:
-            self._root_key = FakeWinRegistryKey(self._key_path_prefix)
+            self._root_key = FakeWinRegistryKey(
+                "", key_path_prefix=self._key_path_prefix
+            )
 
         path_segments = key_paths.SplitKeyPath(key_path)
         parent_key = self._root_key
@@ -106,6 +103,18 @@ class FakeWinRegistryFile(interface.WinRegistryFile):
         """
         return True
 
+    def SetKeyPathPrefix(self, key_path_prefix):
+        """Sets the Windows Registry key path prefix.
+
+        Args:
+          key_path_prefix (str): Windows Registry key path prefix.
+        """
+        super().SetKeyPathPrefix(key_path_prefix)
+        if self._root_key:
+            for registry_key in self._root_key.RecurseKeys():
+                # pylint: disable=protected-access
+                registry_key._key_path_prefix = key_path_prefix
+
 
 class FakeWinRegistryKey(interface.WinRegistryKey):
     """Fake implementation of a Windows Registry key."""
@@ -148,9 +157,9 @@ class FakeWinRegistryKey(interface.WinRegistryKey):
         self._last_written_time = last_written_time
         self._name = name
         self._offset = offset
-        self._subkeys = collections.OrderedDict()
+        self._subkeys = {}
         self._subkeys_list = []
-        self._values = collections.OrderedDict()
+        self._values = {}
 
         self._BuildKeyHierarchy(subkeys, values)
 
@@ -207,8 +216,7 @@ class FakeWinRegistryKey(interface.WinRegistryKey):
                 )
 
                 # pylint: disable=protected-access
-                registry_key._key_path_prefix = self._key_path_prefix
-                registry_key._relative_key_path = relative_key_path
+                registry_key._SetKeyPath(self._key_path_prefix, relative_key_path)
 
         if values:
             for registry_value in values:
@@ -217,6 +225,22 @@ class FakeWinRegistryKey(interface.WinRegistryKey):
                 if name in self._values:
                     continue
                 self._values[name] = registry_value
+
+    def _SetKeyPath(self, key_path_prefix, relative_key_path):
+        """Sets the key path prefix and relative key path recursively.
+
+        Args:
+          key_path_prefix (str): Windows Registry key path prefix.
+          relative_key_path (str): relative Windows Registry key path.
+        """
+        self._key_path_prefix = key_path_prefix
+        self._relative_key_path = relative_key_path
+        for subkey in self._subkeys_list:
+            subkey_relative_path = key_paths.AppendKeyPathSegment(
+                relative_key_path, subkey.name
+            )
+            # pylint: disable=protected-access
+            subkey._SetKeyPath(key_path_prefix, subkey_relative_path)
 
     def AddSubkey(self, name, registry_key):
         """Adds a subkey.
@@ -240,8 +264,7 @@ class FakeWinRegistryKey(interface.WinRegistryKey):
         )
 
         # pylint: disable=protected-access
-        registry_key._key_path_prefix = self._key_path_prefix
-        registry_key._relative_key_path = relative_key_path
+        registry_key._SetKeyPath(self._key_path_prefix, relative_key_path)
 
     def AddValue(self, registry_value):
         """Adds a value.
@@ -321,7 +344,7 @@ class FakeWinRegistryKey(interface.WinRegistryKey):
         Returns:
           WinRegistryValue: Windows Registry value or None if not found.
         """
-        return self._values.get(name.upper())
+        return self._values.get((name or "").upper())
 
     def GetValues(self):
         """Retrieves all values within the key.
@@ -334,21 +357,6 @@ class FakeWinRegistryKey(interface.WinRegistryKey):
 
 class FakeWinRegistryValue(interface.WinRegistryValue):
     """Fake implementation of a Windows Registry value."""
-
-    _DATA_TYPE_FABRIC_DEFINITION_FILE = os.path.join(
-        os.path.dirname(__file__), "dtfabric.yaml"
-    )
-
-    with open(_DATA_TYPE_FABRIC_DEFINITION_FILE, "rb") as file_object:
-        _DATA_TYPE_FABRIC_DEFINITION = file_object.read()
-
-    _DATA_TYPE_FABRIC = dtfabric_fabric.DataTypeFabric(
-        yaml_definition=_DATA_TYPE_FABRIC_DEFINITION
-    )
-
-    _INT32_BIG_ENDIAN = _DATA_TYPE_FABRIC.CreateDataTypeMap("int32be")
-    _INT32_LITTLE_ENDIAN = _DATA_TYPE_FABRIC.CreateDataTypeMap("int32le")
-    _INT64_LITTLE_ENDIAN = _DATA_TYPE_FABRIC.CreateDataTypeMap("int64le")
 
     def __init__(self, name, data=b"", data_type=definitions.REG_NONE, offset=0):
         """Initializes a Windows Registry value.
@@ -423,15 +431,15 @@ class FakeWinRegistryValue(interface.WinRegistryValue):
                 )
 
         elif self._data_type == definitions.REG_DWORD and self._data_size == 4:
-            return self._INT32_LITTLE_ENDIAN.MapByteStream(self._data)
+            return int.from_bytes(self._data, byteorder="little", signed=True)
 
         elif (
             self._data_type == definitions.REG_DWORD_BIG_ENDIAN and self._data_size == 4
         ):
-            return self._INT32_BIG_ENDIAN.MapByteStream(self._data)
+            return int.from_bytes(self._data, byteorder="big", signed=True)
 
         elif self._data_type == definitions.REG_QWORD and self._data_size == 8:
-            return self._INT64_LITTLE_ENDIAN.MapByteStream(self._data)
+            return int.from_bytes(self._data, byteorder="little", signed=True)
 
         elif self._data_type == definitions.REG_MULTI_SZ:
             try:

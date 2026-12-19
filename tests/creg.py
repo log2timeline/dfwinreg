@@ -36,6 +36,14 @@ class FakePyCREGKey:
         """
         return None
 
+    def get_sub_key_by_path(self, key_path):
+        """Raises OSError when retrieving a sub key by path.
+
+        Raises:
+          OSError: always, for testing.
+        """
+        raise OSError("raised for testing purposes.")
+
 
 class FakePyCREGValue:
     """Fake pycreg value for testing.
@@ -322,6 +330,10 @@ class CREGWinRegistryKeyTest(test_lib.BaseTestCase):
                 key_path = "Software\\Bogus"
                 sub_registry_key = registry_key.GetSubkeyByPath(key_path)
                 self.assertIsNone(sub_registry_key)
+
+                # OSError from pycreg must return None.
+                failing_key = creg.CREGWinRegistryKey(FakePyCREGKey())
+                self.assertIsNone(failing_key.GetSubkeyByPath("Software"))
 
             finally:
                 registry_file.Close()
@@ -1023,6 +1035,11 @@ class CREGWinRegistryValueTest(test_lib.BaseTestCase):
                 with self.assertRaises(errors.WinRegistryValueError):
                     _ = registry_value.data
 
+                # Nameless (default) value raising OSError must not raise TypeError.
+                registry_value._pycreg_value = FakePyCREGValue(name=None)
+                with self.assertRaises(errors.WinRegistryValueError):
+                    _ = registry_value.data
+
             finally:
                 registry_file.Close()
 
@@ -1059,6 +1076,10 @@ class CREGWinRegistryValueTest(test_lib.BaseTestCase):
                 registry_value._pycreg_value = FakePyCREGValue(
                     value_type="REG_MULTI_SZ"
                 )
+                with self.assertRaises(errors.WinRegistryValueError):
+                    registry_value.GetDataAsObject()
+
+                registry_value._pycreg_value = FakePyCREGValue(name=None)
                 with self.assertRaises(errors.WinRegistryValueError):
                     registry_value.GetDataAsObject()
 
