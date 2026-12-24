@@ -6,6 +6,7 @@ import unittest
 from dfwinreg import definitions
 from dfwinreg import errors
 from dfwinreg import fake
+from dfwinreg import interface
 
 from tests import test_lib
 
@@ -183,6 +184,58 @@ class FakeWinRegistryFileTest(FakeWinRegTestCase):
         registry_file.Close()
 
         self.assertEqual(len(registry_keys), 2)
+
+    def testRecurseKeysOrderAndDepth(self):
+        """Tests the RecurseKeys function pre-order and deep hierarchies."""
+        root_key = fake.FakeWinRegistryKey("Root")
+        expected_names = ["Root"]
+        for name_a in ("A", "B", "C"):
+            key_a = fake.FakeWinRegistryKey(name_a)
+            root_key.AddSubkey(name_a, key_a)
+            expected_names.append(name_a)
+            for name_b in ("1", "2"):
+                key_b = fake.FakeWinRegistryKey(name_b)
+                key_a.AddSubkey(name_b, key_b)
+                expected_names.append(name_b)
+                key_b.AddSubkey("x", fake.FakeWinRegistryKey("x"))
+                expected_names.append("x")
+
+        names = [registry_key.name for registry_key in root_key.RecurseKeys()]
+        self.assertEqual(names, expected_names)
+
+        # A hierarchy deeper than the recursion limit.
+        parent_key = root_key = fake.FakeWinRegistryKey("Root")
+        for index in range(1500):
+            sub_key = fake.FakeWinRegistryKey(f"K{index:d}")
+            parent_key.AddSubkey(sub_key.name, sub_key)
+            parent_key = sub_key
+
+        self.assertEqual(len(list(root_key.RecurseKeys())), 1501)
+
+        # A hierarchy where the deepest key is a leaf key at the maximum recursion
+        # depth.
+        parent_key = root_key = fake.FakeWinRegistryKey("Root")
+        for index in range(interface.WinRegistryKey.MAXIMUM_RECURSION_DEPTH):
+            sub_key = fake.FakeWinRegistryKey(f"K{index:d}")
+            parent_key.AddSubkey(sub_key.name, sub_key)
+            parent_key = sub_key
+
+        self.assertEqual(
+            len(list(root_key.RecurseKeys())),
+            interface.WinRegistryKey.MAXIMUM_RECURSION_DEPTH + 1,
+        )
+
+        # A hierarchy that contains a cycle must fail instead of running forever.
+        # Note that AddSubkey cannot be used to create the cycle since it sets
+        # the key paths of the subkeys recursively.
+        cycle_key = fake.FakeWinRegistryKey("Cycle")
+        # pylint: disable=protected-access
+        cycle_key._subkeys["CYCLE"] = cycle_key
+        cycle_key._subkeys_list.append(cycle_key)
+
+        with self.assertRaises(RecursionError):
+            for _ in cycle_key.RecurseKeys():
+                pass
 
 
 class FakeWinRegistryKeyTest(test_lib.BaseTestCase):
