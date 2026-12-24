@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Windows Registry searcher."""
 
+import re
 import unittest
 
 from dfwinreg import fake
@@ -231,6 +232,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         for segment, compiled_segment in zip(
             find_spec._compiled_key_path_segments, compiled_segments
         ):
+            self.assertIsInstance(segment, re.Pattern)
             self.assertIs(segment, compiled_segment)
 
         # The key path segments of the caller are not modified.

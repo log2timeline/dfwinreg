@@ -125,35 +125,13 @@ class FindSpec:
 
         if self._key_path_segments is not None:
             self._number_of_key_path_segments = len(self._key_path_segments)
-            self._compiled_key_path_segments = self._CompileKeyPathSegments()
 
-    def _CompileKeyPathSegments(self):
-        """Compiles or upper-cases the key path segments once.
-
-        Returns:
-          list[object]: compiled regular expressions if the find specification
-              is a regular expression, where None indicates an invalid regular
-              expression, or upper-cased key path segments otherwise.
-        """
-        compiled_segments = []
-        for segment_name in self._key_path_segments:
+            # Note that the key path segments of a key path are already in upper
+            # case and only regular expressions need to be compiled.
             if self._is_regex:
-                if isinstance(segment_name, str):
-                    # Allow '\n' to be matched by '.' and make '\w', '\W', '\b',
-                    # '\B', '\d', '\D', '\s' and '\S' Unicode safe.
-                    flags = re.DOTALL | re.UNICODE | re.IGNORECASE
-
-                    try:
-                        segment_name = re.compile(f"^{segment_name:s}$", flags=flags)
-                    except re.error:
-                        segment_name = None
-
+                self._compiled_key_path_segments = self._CompileKeyPathSegments()
             else:
-                segment_name = segment_name.upper()
-
-            compiled_segments.append(segment_name)
-
-        return compiled_segments
+                self._compiled_key_path_segments = self._key_path_segments
 
     def _CheckKeyPath(self, registry_key, search_depth):
         """Checks the key path find specification.
@@ -177,8 +155,7 @@ class FindSpec:
         if search_depth == 0:
             return True
 
-        key_name = registry_key.path.rsplit("\\", maxsplit=1)[-1]
-        return self._CompareWithKeyPathSegment(key_name, search_depth - 1)
+        return self.CompareNameWithKeyPathSegment(registry_key, search_depth - 1)
 
     def _CompareWithKeyPathSegment(self, key_path_segment, segment_index):
         """Compares a key path segment against a find specification.
@@ -211,6 +188,29 @@ class FindSpec:
             )  # pylint: disable=no-member
 
         return segment_name == key_path_segment.upper()
+
+    def _CompileKeyPathSegments(self):
+        """Compiles the regular expressions of the key path segments.
+
+        Returns:
+          list[re.Pattern]: compiled regular expressions, where None indicates an
+              invalid regular expression.
+        """
+        # Allow '\n' to be matched by '.' and make '\w', '\W', '\b', '\B', '\d',
+        # '\D', '\s' and '\S' Unicode safe.
+        flags = re.DOTALL | re.UNICODE | re.IGNORECASE
+
+        compiled_segments = []
+        for segment_name in self._key_path_segments:
+            if isinstance(segment_name, str):
+                try:
+                    segment_name = re.compile(f"^{segment_name:s}$", flags=flags)
+                except re.error:
+                    segment_name = None
+
+            compiled_segments.append(segment_name)
+
+        return compiled_segments
 
     def AtLastKeyPathSegment(self, segment_index):
         """Determines if a key path segment is the last one or greater.
