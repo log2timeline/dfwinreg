@@ -753,6 +753,15 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
                 key_helper._subkey_name_index_cache._subkey_name_indexes_size, 25
             )
 
+        # Only the oldest indexes are evicted.
+        self.assertEqual(
+            list(key_helper._subkey_name_index_cache._subkey_name_indexes),
+            [("", 3000), ("", 4000)],
+        )
+        self.assertEqual(
+            key_helper._subkey_name_index_cache._subkey_name_indexes_size, 20
+        )
+
     def testGetSubkeyByNameIndexBounds(self):
         """Tests that the subkey name index skips small and oversized keys."""
         # pylint: disable=invalid-name
@@ -784,7 +793,7 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
 
         pyregf_key = FakeErrorPyREGFKey(200, "Error")
         self.assertEqual(
-            name_index_cache.GetSubkeyIndexByName(pyregf_key, "a"), (False, None)
+            name_index_cache.GetSubkeyIndexByName("", pyregf_key, "a"), (False, None)
         )
         self.assertEqual(len(name_index_cache._subkey_lookup_counts), 0)
         self.assertEqual(len(name_index_cache._subkey_name_indexes), 0)
@@ -808,7 +817,7 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
         self.assertEqual(pyregf_key.by_name_calls, 5)
         self.assertEqual(pyregf_key.by_index_calls, 0)
         self.assertEqual(len(name_index_cache._subkey_lookup_counts), 0)
-        self.assertEqual(list(name_index_cache._subkey_name_indexes), [1000])
+        self.assertEqual(list(name_index_cache._subkey_name_indexes), [("", 1000)])
         self.assertEqual(name_index_cache._subkey_name_indexes_size, 10)
 
         # Keys that cannot be indexed count toward the size of the indexes.
@@ -825,6 +834,112 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
                 len(name_index_cache._subkey_name_indexes),
                 name_index_cache._subkey_name_indexes_size,
             )
+
+    def testGetSubkeyByNameIndexVirtualKey(self):
+        """Tests the subkey name index with a virtual key of another file."""
+        ntuser_path = self._GetTestFilePath(["NTUSER.DAT"])
+        self._SkipIfPathNotExists(ntuser_path)
+        software_path = self._GetTestFilePath(["SOFTWARE"])
+        self._SkipIfPathNotExists(software_path)
+        usrclass_path = self._GetTestFilePath(["UsrClass.dat"])
+        self._SkipIfPathNotExists(usrclass_path)
+
+        registry_file = regf.REGFWinRegistryFile()
+        software_file = regf.REGFWinRegistryFile()
+        usrclass_file = regf.REGFWinRegistryFile()
+
+        with (
+            open(ntuser_path, "rb") as ntuser_file_object,
+            open(software_path, "rb") as software_file_object,
+            open(usrclass_path, "rb") as usrclass_file_object,
+        ):
+            registry_file.Open(ntuser_file_object)
+            software_file.Open(software_file_object)
+            usrclass_file.Open(usrclass_file_object)
+
+            try:
+                name_index_cache = registry_file._key_helper._subkey_name_index_cache
+                software_key = software_file.GetRootKey()
+                usrclass_key = usrclass_file.GetRootKey()
+
+                # The name indexes are built in the order of the key paths.
+                for key_paths in (("", "Software\\Classes"), ("Software\\Classes", "")):
+                    registry_file.AddVirtualKey(
+                        "\\Software\\Classes", usrclass_key._pyregf_key, replace=True
+                    )
+                    self.assertEqual(len(name_index_cache._subkey_name_indexes), 0)
+
+                    for key_path in key_paths:
+                        registry_key = registry_file.GetKeyByPath(key_path)
+                        self.assertEqual(registry_key.offset, 4132)
+                        for _ in range(3):
+                            self.assertIsNone(registry_key.GetSubkeyByName("Bogus"))
+                    self.assertEqual(len(name_index_cache._subkey_name_indexes), 2)
+
+                    root_key = registry_file.GetKeyByPath("")
+                    self.assertEqual(
+                        root_key.GetSubkeyByName("Software").name, "Software"
+                    )
+                    self.assertIsNone(root_key.GetSubkeyByName(".3gp"))
+                    self.assertIsNone(root_key.GetSubkeyByName("Local Settings"))
+
+                    classes_key = registry_file.GetKeyByPath("Software\\Classes")
+                    self.assertEqual(classes_key.GetSubkeyByName(".3gp").name, ".3gp")
+                    self.assertIsNone(classes_key.GetSubkeyByName("Software"))
+
+                    # The virtual key shares its index when reached via its parent.
+                    registry_key = root_key.GetSubkeyByName("Software")
+                    classes_key = registry_key.GetSubkeyByName("Classes")
+                    self.assertEqual(classes_key.GetSubkeyByName(".3gp").name, ".3gp")
+                    self.assertEqual(len(name_index_cache._subkey_name_indexes), 2)
+
+                # Replacing the virtual key does not use the index of the previous key.
+                registry_file.AddVirtualKey(
+                    "\\Software\\Classes", software_key._pyregf_key, replace=True
+                )
+                classes_key = registry_file.GetKeyByPath("Software\\Classes")
+                self.assertEqual(classes_key.offset, 4132)
+                self.assertEqual(
+                    classes_key.GetSubkeyByName("Microsoft").name, "Microsoft"
+                )
+                self.assertIsNone(classes_key.GetSubkeyByName(".3gp"))
+
+            finally:
+                registry_file.Close()
+                software_file.Close()
+                usrclass_file.Close()
+
+    def testGetSubkeyByNameIndexVirtualKeyDescendants(self):
+        """Tests the subkey name index with keys below a virtual key."""
+        key_helper = regf.REGFWinRegistryKeyHelper()
+
+        # Keys that originate from different files can have the same offset.
+        registry_keys = []
+        for relative_key_path, prefix in (
+            ("\\Environment", "Value"),
+            ("\\Software\\Classes\\CLSID", "Class"),
+        ):
+            names = [f"{prefix:s}{index:d}" for index in range(10)]
+            pyregf_key = FakeNamedPyREGFKey(8192, "Key", names)
+            registry_keys.append(
+                regf.REGFWinRegistryKey(
+                    pyregf_key,
+                    key_helper=key_helper,
+                    relative_key_path=relative_key_path,
+                )
+            )
+
+        for registry_key in registry_keys:
+            for _ in range(3):
+                self.assertIsNone(registry_key.GetSubkeyByName("Bogus"))
+
+        name_index_cache = key_helper._subkey_name_index_cache
+        self.assertEqual(len(name_index_cache._subkey_name_indexes), 2)
+
+        self.assertEqual(registry_keys[0].GetSubkeyByName("value5").name, "Value5")
+        self.assertIsNone(registry_keys[0].GetSubkeyByName("class5"))
+        self.assertEqual(registry_keys[1].GetSubkeyByName("class5").name, "Class5")
+        self.assertIsNone(registry_keys[1].GetSubkeyByName("value5"))
 
     def testGetSubkeyByNameIndexFile(self):
         """Tests the subkey name index against pyregf on a wide key."""

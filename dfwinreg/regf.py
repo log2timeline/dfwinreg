@@ -108,6 +108,7 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
           ValueError: if the virtual key already exists and replace is False.
         """
         self._key_helper.AddVirtualKey(relative_key_path, pyregf_key, replace=replace)
+        self._key_helper.ClearCaches()
         self._emulate_virtual_keys = True
 
     def Close(self):
@@ -210,7 +211,7 @@ class REGFWinRegistryKey(interface.WinRegistryKey):
         """
         if isinstance(self._key_helper, REGFWinRegistryKeyHelper):
             is_usable, subkey_index = self._key_helper.GetSubkeyIndexByName(
-                self._pyregf_key, name
+                self._relative_key_path, self._pyregf_key, name
             )
             if is_usable:
                 if subkey_index is None:
@@ -628,11 +629,12 @@ class REGFSubkeyNameIndexCache:
             return False
         return True
 
-    def _BuildSubkeyNameIndex(self, pyregf_key):
+    def _BuildSubkeyNameIndex(self, pyregf_key, number_of_subkeys):
         """Builds a case-insensitive subkey name index of a key.
 
         Args:
           pyregf_key (pyregf.key): pyregf key object.
+          number_of_subkeys (int): number of subkeys.
 
         Returns:
           dict[str, int]: subkey index per upper-cased name, where the first subkey
@@ -642,13 +644,6 @@ class REGFSubkeyNameIndexCache:
         """
         subkey_name_index = {}
         try:
-            number_of_subkeys = pyregf_key.number_of_sub_keys
-            if (
-                number_of_subkeys < self._SUBKEY_INDEX_MINIMUM_SUBKEYS
-                or number_of_subkeys > self._MAXIMUM_SUBKEY_INDEX_NAMES
-            ):
-                return self._NOT_INDEXED
-
             for subkey_index in range(number_of_subkeys):
                 name = pyregf_key.get_sub_key(subkey_index).name
                 if not name or not self._IsASCII(name):
@@ -661,19 +656,35 @@ class REGFSubkeyNameIndexCache:
 
         return subkey_name_index
 
+    def _GetSubkeyNameIndexSize(self, subkey_name_index):
+        """Retrieves the size of a subkey name index.
+
+        Args:
+          subkey_name_index (dict[str, int]): subkey name index or _NOT_INDEXED.
+
+        Returns:
+          int: number of names in the index, where a key that cannot be indexed is
+              counted as 1 name, so that the number of stored entries is bounded.
+        """
+        if subkey_name_index is self._NOT_INDEXED:
+            return 1
+
+        return len(subkey_name_index)
+
     def Clear(self):
         """Clears the subkey name indexes."""
         self._subkey_lookup_counts.clear()
         self._subkey_name_indexes.clear()
         self._subkey_name_indexes_size = 0
 
-    def GetSubkeyIndexByName(self, pyregf_key, name):
+    def GetSubkeyIndexByName(self, relative_key_path, pyregf_key, name):
         """Retrieves the index of a subkey by name using a lazily built name index.
 
         The name index of a key is built after a number of lookups by name. Keys
         with too few or too many subkeys are never indexed and are not tracked.
 
         Args:
+          relative_key_path (str): Windows Registry key path relative to the file.
           pyregf_key (pyregf.key): pyregf key object.
           name (str): name of the subkey.
 
@@ -686,48 +697,52 @@ class REGFSubkeyNameIndexCache:
         if offset is None or not name or not self._IsASCII(name):
             return False, None
 
-        try:
-            number_of_subkeys = pyregf_key.number_of_sub_keys
-        except (AttributeError, OSError):
-            return False, None
+        # Note that the offset alone is not unique, since the key of a virtual key
+        # can originate from another Windows Registry file.
+        lookup_key = (relative_key_path.strip("\\").upper(), offset)
 
-        if (
-            number_of_subkeys < self._SUBKEY_INDEX_MINIMUM_SUBKEYS
-            or number_of_subkeys > self._MAXIMUM_SUBKEY_INDEX_NAMES
-        ):
-            return False, None
-
-        name_index = self._subkey_name_indexes.get(offset)
+        name_index = self._subkey_name_indexes.get(lookup_key)
         if name_index is None:
-            lookup_count = self._subkey_lookup_counts.get(offset, 0) + 1
+            try:
+                number_of_subkeys = pyregf_key.number_of_sub_keys
+            except (AttributeError, OSError):
+                return False, None
+
+            if (
+                number_of_subkeys < self._SUBKEY_INDEX_MINIMUM_SUBKEYS
+                or number_of_subkeys > self._MAXIMUM_SUBKEY_INDEX_NAMES
+            ):
+                return False, None
+
+            lookup_count = self._subkey_lookup_counts.get(lookup_key, 0) + 1
             if lookup_count < self._SUBKEY_INDEX_LOOKUP_THRESHOLD:
                 if len(self._subkey_lookup_counts) >= (
                     self._MAXIMUM_SUBKEY_LOOKUP_COUNTS
                 ):
                     self._subkey_lookup_counts.clear()
-                self._subkey_lookup_counts[offset] = lookup_count
+                self._subkey_lookup_counts[lookup_key] = lookup_count
                 return False, None
 
-            self._subkey_lookup_counts.pop(offset, None)
+            self._subkey_lookup_counts.pop(lookup_key, None)
 
-            name_index = self._BuildSubkeyNameIndex(pyregf_key)
+            name_index = self._BuildSubkeyNameIndex(pyregf_key, number_of_subkeys)
+            name_index_size = self._GetSubkeyNameIndexSize(name_index)
 
-            # Note that a key that cannot be indexed is counted as 1 name, so that
-            # the number of stored entries is bounded as well.
-            if name_index is self._NOT_INDEXED:
-                name_index_size = 1
-            else:
-                name_index_size = len(name_index)
-
-            if (
-                self._subkey_name_indexes_size + name_index_size
+            while (
+                self._subkey_name_indexes
+                and self._subkey_name_indexes_size + name_index_size
                 > self._MAXIMUM_SUBKEY_INDEX_NAMES
             ):
-                self._subkey_name_indexes.clear()
-                self._subkey_name_indexes_size = 0
+                # Evict the oldest index, dictionaries preserve insertion order.
+                oldest_name_index = self._subkey_name_indexes.pop(
+                    next(iter(self._subkey_name_indexes))
+                )
+                self._subkey_name_indexes_size -= self._GetSubkeyNameIndexSize(
+                    oldest_name_index
+                )
 
             self._subkey_name_indexes_size += name_index_size
-            self._subkey_name_indexes[offset] = name_index
+            self._subkey_name_indexes[lookup_key] = name_index
 
         if name_index is self._NOT_INDEXED:
             return False, None
@@ -749,10 +764,11 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
         """Clears the subkey name indexes."""
         self._subkey_name_index_cache.Clear()
 
-    def GetSubkeyIndexByName(self, pyregf_key, name):
+    def GetSubkeyIndexByName(self, relative_key_path, pyregf_key, name):
         """Retrieves the index of a subkey by name using a lazily built name index.
 
         Args:
+          relative_key_path (str): Windows Registry key path relative to the file.
           pyregf_key (pyregf.key): pyregf key object.
           name (str): name of the subkey.
 
@@ -761,7 +777,9 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
               subkey index or None if there is no such subkey, or False and None
               if the caller needs to fall back to pyregf.
         """
-        return self._subkey_name_index_cache.GetSubkeyIndexByName(pyregf_key, name)
+        return self._subkey_name_index_cache.GetSubkeyIndexByName(
+            relative_key_path, pyregf_key, name
+        )
 
     def AddVirtualKey(self, relative_key_path, pyregf_key, replace=False):
         """Adds a virtual key.
