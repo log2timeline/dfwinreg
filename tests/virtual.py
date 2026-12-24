@@ -497,6 +497,23 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         with self.assertRaises(KeyError):
             virtual_key.AddSubkey("SUB", virtual.VirtualWinRegistryKey("SUB"))
 
+    def _CreateFakeClassesKey(self):
+        """Creates a fake HKEY_LOCAL_MACHINE\\Software\\Classes key.
+
+        Returns:
+          FakeWinRegistryKey: fake Windows Registry key.
+        """
+        registry_file = fake.FakeWinRegistryFile()
+        registry_file.AddKeyByPath("\\Classes", fake.FakeWinRegistryKey(".txt"))
+        registry_file.AddKeyByPath(
+            "\\Classes\\.txt", fake.FakeWinRegistryKey("ShellNew")
+        )
+        registry_file.AddKeyByPath("\\Classes", fake.FakeWinRegistryKey(".doc"))
+        registry_file.Open(None)
+        registry_file.SetKeyPathPrefix("HKEY_LOCAL_MACHINE\\Software")
+
+        return registry_file.GetKeyByPath("\\Classes")
+
     def testWithRegistryKey(self):
         """Tests a virtual key with a resolved Windows Registry key."""
         registry_file = fake.FakeWinRegistryFile()
@@ -535,6 +552,65 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         self.assertEqual(
             txt_key.GetSubkeyByName("ShellNew").path,
             "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt\\ShellNew",
+        )
+
+    def testWithRegistryKeyDoesNotKeepSubkeys(self):
+        """Tests that the subkeys of a resolved key are wrapped on demand."""
+        # pylint: disable=protected-access
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "HKEY_CLASSES_ROOT",
+            registry_key=self._CreateFakeClassesKey(),
+            relative_key_path="HKEY_CLASSES_ROOT",
+        )
+        self.assertEqual(virtual_key.number_of_subkeys, 2)
+
+        sub_registry_key = virtual_key.GetSubkeyByIndex(1)
+        self.assertEqual(sub_registry_key.path, "HKEY_CLASSES_ROOT\\.doc")
+
+        with self.assertRaises(IndexError):
+            virtual_key.GetSubkeyByIndex(2)
+
+        sub_registry_key = virtual_key.GetSubkeyByName(".TXT")
+        self.assertEqual(sub_registry_key.path, "HKEY_CLASSES_ROOT\\.txt")
+        self.assertIsNone(virtual_key.GetSubkeyByName("Bogus"))
+
+        sub_registry_key = virtual_key.GetSubkeyByPath(".txt\\ShellNew")
+        self.assertEqual(sub_registry_key.path, "HKEY_CLASSES_ROOT\\.txt\\ShellNew")
+        self.assertIsNone(virtual_key.GetSubkeyByPath("Bogus\\ShellNew"))
+
+        registry_keys = list(virtual_key.RecurseKeys())
+        self.assertEqual(
+            [registry_key.path for registry_key in registry_keys],
+            [
+                "HKEY_CLASSES_ROOT",
+                "HKEY_CLASSES_ROOT\\.txt",
+                "HKEY_CLASSES_ROOT\\.txt\\ShellNew",
+                "HKEY_CLASSES_ROOT\\.doc",
+            ],
+        )
+        for registry_key in registry_keys:
+            self.assertEqual(registry_key._subkeys, [])
+
+    def testAddSubkeyWithRegistryKey(self):
+        """Tests the AddSubkey function on a key with a resolved key."""
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "HKEY_CLASSES_ROOT",
+            registry_key=self._CreateFakeClassesKey(),
+            relative_key_path="HKEY_CLASSES_ROOT",
+        )
+        virtual_key.AddSubkey("Added", virtual.VirtualWinRegistryKey("Added"))
+
+        with self.assertRaises(KeyError):
+            virtual_key.AddSubkey(".txt", virtual.VirtualWinRegistryKey(".txt"))
+
+        self.assertEqual(virtual_key.number_of_subkeys, 3)
+        self.assertEqual(
+            [registry_key.path for registry_key in virtual_key.GetSubkeys()],
+            [
+                "HKEY_CLASSES_ROOT\\.txt",
+                "HKEY_CLASSES_ROOT\\.doc",
+                "HKEY_CLASSES_ROOT\\Added",
+            ],
         )
 
     def testUnresolvedKeyIsNotResolvedAgain(self):

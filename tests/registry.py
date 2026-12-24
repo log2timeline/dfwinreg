@@ -204,11 +204,11 @@ class RegistryTest(test_lib.BaseTestCase):
 
     # pylint: disable=protected-access
 
-    def _CreateFakeClassesRootRegistry(self):
-        """Creates a Windows Registry with a fake SOFTWARE file with classes.
+    def _CreateFakeSoftwareFile(self):
+        """Creates a fake SOFTWARE file with classes.
 
         Returns:
-          WinRegistry: Windows Registry.
+          FakeWinRegistryFile: fake Windows Registry file.
         """
         registry_file = fake.FakeWinRegistryFile()
         registry_file.AddKeyByPath("\\Classes", fake.FakeWinRegistryKey(".txt"))
@@ -217,8 +217,18 @@ class RegistryTest(test_lib.BaseTestCase):
         )
         registry_file.Open(None)
 
+        return registry_file
+
+    def _CreateFakeClassesRootRegistry(self):
+        """Creates a Windows Registry with a fake SOFTWARE file with classes.
+
+        Returns:
+          WinRegistry: Windows Registry.
+        """
         win_registry = registry.WinRegistry()
-        win_registry.MapFile("HKEY_LOCAL_MACHINE\\Software", registry_file)
+        win_registry.MapFile(
+            "HKEY_LOCAL_MACHINE\\Software", self._CreateFakeSoftwareFile()
+        )
 
         return win_registry
 
@@ -1152,6 +1162,51 @@ class RegistryTest(test_lib.BaseTestCase):
         self.assertEqual(
             sub_registry_key.path,
             "HKEY_LOCAL_MACHINE\\Software\\Classes\\.txt\\ShellNew",
+        )
+
+    def testGetRootKeyWithClassesRootMappedAfterwards(self):
+        """Tests HKEY_CLASSES_ROOT if SOFTWARE is mapped after GetRootKey."""
+        win_registry = registry.WinRegistry()
+
+        root_key = win_registry.GetRootKey()
+        classes_root_key = root_key.GetSubkeyByName("HKEY_CLASSES_ROOT")
+        self.assertIsNotNone(classes_root_key)
+        self.assertEqual(classes_root_key.number_of_subkeys, 0)
+
+        win_registry.MapFile(
+            "HKEY_LOCAL_MACHINE\\Software", self._CreateFakeSoftwareFile()
+        )
+        self.assertEqual(classes_root_key.number_of_subkeys, 1)
+        self.assertEqual(classes_root_key.path, "HKEY_CLASSES_ROOT")
+
+        # The resolved key is not wrapped in a second virtual key and the subkeys
+        # are not kept.
+        self.assertIsInstance(classes_root_key._registry_key, fake.FakeWinRegistryKey)
+
+        self.assertEqual(
+            [registry_key.path for registry_key in classes_root_key.RecurseKeys()],
+            [
+                "HKEY_CLASSES_ROOT",
+                "HKEY_CLASSES_ROOT\\.txt",
+                "HKEY_CLASSES_ROOT\\.txt\\ShellNew",
+            ],
+        )
+        self.assertEqual(classes_root_key._subkeys, [])
+
+    def testGetRootKeyWithSubkeyAddedBeforeMapping(self):
+        """Tests that a subkey added before SOFTWARE is mapped is preserved."""
+        win_registry = registry.WinRegistry()
+
+        root_key = win_registry.GetRootKey()
+        classes_root_key = root_key.GetSubkeyByName("HKEY_CLASSES_ROOT")
+        classes_root_key.AddSubkey("Added", virtual.VirtualWinRegistryKey("Added"))
+
+        win_registry.MapFile(
+            "HKEY_LOCAL_MACHINE\\Software", self._CreateFakeSoftwareFile()
+        )
+        self.assertEqual(
+            [registry_key.path for registry_key in classes_root_key.GetSubkeys()],
+            ["HKEY_CLASSES_ROOT\\Added", "HKEY_CLASSES_ROOT\\.txt"],
         )
 
     def testFindOnClassesRootWithFakeFile(self):
