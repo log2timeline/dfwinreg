@@ -192,21 +192,21 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
 
     def testIsCorruptedWithMappedRegistry(self):
         """Tests the is_corrupted property with a mapped Windows Registry file."""
-        test_path = self._GetTestFilePath(["NTUSER.DAT"])
-        self._SkipIfPathNotExists(test_path)
+        win_registry = self._CreateTestRegistryWithMappedFile()
 
-        win_registry = registry.WinRegistry(
-            registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
-        )
-        win_registry.OpenAndMapFile(test_path)
-
-        mapped_key = win_registry.GetKeyByPath("HKEY_CURRENT_USER")
+        mapped_key = win_registry.GetKeyByPath("HKEY_LOCAL_MACHINE\\System")
         self.assertIsNotNone(mapped_key)
 
-        root_key = win_registry.GetRootKey()
-        virtual_key = root_key.GetSubkeyByName("HKEY_CURRENT_USER")
-        self.assertIsNotNone(virtual_key)
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "System",
+            registry=win_registry,
+            relative_key_path="HKEY_LOCAL_MACHINE\\System",
+        )
         self.assertEqual(virtual_key.is_corrupted, mapped_key.is_corrupted)
+
+        # Check that the property was read from the mapped key.
+        self.assertIsNotNone(virtual_key._registry_key)
+        self.assertEqual(virtual_key._registry_key.offset, mapped_key.offset)
 
     def testLastWrittenTime(self):
         """Tests the last_written_time property."""
