@@ -81,15 +81,18 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         # "ß" is mapped to "SS", whereas libregf compares key names one character
         # at a time. Hence only ASCII key paths are upper-cased, which ensures
         # that a non-ASCII key path cannot collide with an ASCII key path.
-        lookup_key_path = (
-            relative_key_path.upper()
-            if relative_key_path.isascii()
-            else relative_key_path
-        )
+        #
+        # Also note that libregf ignores a single leading key path separator.
+        lookup_key_path = relative_key_path.removeprefix("\\")
+        if lookup_key_path.isascii():
+            lookup_key_path = lookup_key_path.upper()
 
         # Note that a key path that does not exist is cached as None.
         if lookup_key_path in self._pyregf_key_cache:
-            return self._pyregf_key_cache[lookup_key_path]
+            # Move the entry to the end, so that the least recently used is evicted.
+            pyregf_key = self._pyregf_key_cache.pop(lookup_key_path)
+            self._pyregf_key_cache[lookup_key_path] = pyregf_key
+            return pyregf_key
 
         try:
             pyregf_key = self._regf_file.get_key_by_path(relative_key_path)
@@ -97,7 +100,8 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
             pyregf_key = None
 
         if len(self._pyregf_key_cache) >= self._MAXIMUM_KEY_CACHE_SIZE:
-            # Evict the oldest entry, dictionaries preserve insertion order.
+            # Evict the least recently used entry, dictionaries preserve insertion
+            # order.
             del self._pyregf_key_cache[next(iter(self._pyregf_key_cache))]
 
         self._pyregf_key_cache[lookup_key_path] = pyregf_key
@@ -134,7 +138,6 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         """
         self._key_helper.AddVirtualKey(relative_key_path, pyregf_key, replace=replace)
         self._emulate_virtual_keys = True
-        self._pyregf_key_cache.clear()
 
     def Close(self):
         """Closes the Windows Registry file."""

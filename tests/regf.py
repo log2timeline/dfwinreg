@@ -256,10 +256,19 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
                 )
                 self.assertEqual(len(calls), 1)
 
+                # A single leading key path separator is ignored.
+                self.assertIs(
+                    registry_file._GetKeyByPathFromFile("\\Software"), pyregf_key
+                )
+                self.assertEqual(len(calls), 1)
+
+                self.assertIsNone(registry_file._GetKeyByPathFromFile("\\\\Software"))
+                self.assertEqual(len(calls), 2)
+
                 # Missing keys are cached as well.
                 self.assertIsNone(registry_file._GetKeyByPathFromFile("Bogus\\Key"))
                 self.assertIsNone(registry_file._GetKeyByPathFromFile("bogus\\key"))
-                self.assertEqual(len(calls), 2)
+                self.assertEqual(len(calls), 3)
 
                 # The wrappers are not cached, only the pyregf keys.
                 registry_key1 = registry_file.GetKeyByPath("\\Software")
@@ -267,20 +276,44 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
                 self.assertIsNot(registry_key1, registry_key2)
                 self.assertEqual(registry_key1.name, registry_key2.name)
 
-                # The cache is bounded.
-                setattr(registry_file, "_MAXIMUM_KEY_CACHE_SIZE", 3)
-                for index in range(10):
-                    registry_file._GetKeyByPathFromFile(f"Bogus{index:d}")
-                self.assertEqual(len(registry_file._pyregf_key_cache), 3)
+                # The cache is preserved by AddVirtualKey and a virtual key takes
+                # precedence over a cached missing key.
+                self.assertIsNone(registry_file.GetKeyByPath("\\VirtualKey"))
+                number_of_entries = len(registry_file._pyregf_key_cache)
 
-                # The cache is cleared by AddVirtualKey.
                 registry_file.AddVirtualKey("\\VirtualKey", pyregf_key)
-                self.assertEqual(len(registry_file._pyregf_key_cache), 0)
+                self.assertEqual(
+                    len(registry_file._pyregf_key_cache), number_of_entries
+                )
+                self.assertIsNotNone(registry_file.GetKeyByPath("\\VirtualKey"))
 
             finally:
                 registry_file._regf_file = real_regf_file
                 registry_file.Close()
-                self.assertEqual(len(registry_file._pyregf_key_cache), 0)
+
+            # The cache is cleared by Close.
+            self.assertGreater(number_of_entries, 0)
+            self.assertEqual(len(registry_file._pyregf_key_cache), 0)
+
+    def testGetKeyByPathFromFileCacheEviction(self):
+        """Tests the _GetKeyByPathFromFile function cache eviction."""
+        # pylint: disable=invalid-name
+        pyregf_key = FakePyREGFKey()
+
+        registry_file = regf.REGFWinRegistryFile()
+        registry_file._regf_file = FakePyREGFFile({"Software": pyregf_key})
+        setattr(registry_file, "_MAXIMUM_KEY_CACHE_SIZE", 3)
+
+        # The key that is looked up repeatedly remains cached.
+        for index in range(10):
+            self.assertIs(registry_file._GetKeyByPathFromFile("Software"), pyregf_key)
+            self.assertIsNone(registry_file._GetKeyByPathFromFile(f"Bogus{index:d}"))
+            self.assertLessEqual(len(registry_file._pyregf_key_cache), 3)
+
+        self.assertEqual(
+            list(registry_file._pyregf_key_cache), ["BOGUS8", "SOFTWARE", "BOGUS9"]
+        )
+        self.assertEqual(registry_file._regf_file.key_paths.count("Software"), 1)
 
     def testGetKeyByPathFromFileCacheNonASCII(self):
         """Tests the _GetKeyByPathFromFile function caching of non-ASCII paths."""
@@ -437,8 +470,14 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
 
         registry_file = regf.REGFWinRegistryFile()
 
+        # A key that was looked up before opening the file is not cached.
+        self.assertIsNone(registry_file._GetKeyByPathFromFile("Software"))
+        self.assertEqual(len(registry_file._pyregf_key_cache), 1)
+
         with open(test_path, "rb") as file_object:
             registry_file.Open(file_object)
+            self.assertEqual(len(registry_file._pyregf_key_cache), 0)
+            self.assertIsNotNone(registry_file._GetKeyByPathFromFile("Software"))
             registry_file.Close()
 
     def testGetRootKey(self):
