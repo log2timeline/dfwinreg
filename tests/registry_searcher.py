@@ -311,6 +311,11 @@ class FindSpecTest(test_lib.BaseTestCase):
         )
         self.assertTrue(find_spec.CompareNameWithKeyPathSegment(registry_key, 2))
 
+        # A key without a key path prefix and relative key path uses its path.
+        registry_key = _CustomPathWinRegistryKey("Internal")
+        self.assertTrue(find_spec.CompareNameWithKeyPathSegment(registry_key, 1))
+        self.assertFalse(find_spec.CompareNameWithKeyPathSegment(registry_key, 2))
+
     def testCompareValueName(self):
         """Tests the CompareValueName function."""
         registry_key = fake.FakeWinRegistryKey(
@@ -397,15 +402,25 @@ class FindSpecTest(test_lib.BaseTestCase):
 
 
 class _CountingWinRegistryKey(fake.FakeWinRegistryKey):
-    """Fake Windows Registry key that counts reads of the path property."""
+    """Fake Windows Registry key that counts builds of the key path."""
 
-    path_reads = 0
+    path_builds = 0
 
     @property
     def path(self):
         """str: Windows Registry key path."""
-        _CountingWinRegistryKey.path_reads += 1
+        if self._path is None:
+            _CountingWinRegistryKey.path_builds += 1
         return super().path
+
+
+class _CustomPathWinRegistryKey(fake.FakeWinRegistryKey):
+    """Fake Windows Registry key that only overrides the path property."""
+
+    @property
+    def path(self):
+        """str: Windows Registry key path."""
+        return "HKEY_CURRENT_USER\\Software"
 
 
 class _TestWinRegistry:
@@ -593,31 +608,34 @@ class WinRegistrySearcherTest(test_lib.BaseTestCase):
         """Tests that Find only builds the key path of matching keys."""
         searcher = registry_searcher.WinRegistrySearcher(self._BuildCountingRegistry())
 
-        _CountingWinRegistryKey.path_reads = 0
+        _CountingWinRegistryKey.path_builds = 0
         find_spec = registry_searcher.FindSpec(
             key_path="HKEY_LOCAL_MACHINE\\Software\\Alpha"
         )
         key_paths = list(searcher.Find(find_specs=[find_spec]))
         self.assertEqual(key_paths, ["HKEY_LOCAL_MACHINE\\Software\\Alpha"])
-        self.assertEqual(_CountingWinRegistryKey.path_reads, 1)
+        self.assertEqual(_CountingWinRegistryKey.path_builds, 1)
 
-        _CountingWinRegistryKey.path_reads = 0
+        searcher = registry_searcher.WinRegistrySearcher(self._BuildCountingRegistry())
+
+        _CountingWinRegistryKey.path_builds = 0
         find_spec = registry_searcher.FindSpec(
             key_path_glob="HKEY_LOCAL_MACHINE\\Software\\*"
         )
         key_paths = list(searcher.Find(find_specs=[find_spec]))
         self.assertEqual(len(key_paths), 3)
-        self.assertEqual(_CountingWinRegistryKey.path_reads, 3)
+        self.assertEqual(_CountingWinRegistryKey.path_builds, 3)
 
         # Several find specifications matching the same key share one path.
-        _CountingWinRegistryKey.path_reads = 0
+        searcher = registry_searcher.WinRegistrySearcher(self._BuildCountingRegistry())
+        _CountingWinRegistryKey.path_builds = 0
         find_specs = [
             registry_searcher.FindSpec(key_path="HKEY_LOCAL_MACHINE\\Alpha"),
             registry_searcher.FindSpec(key_path_glob="HKEY_LOCAL_MACHINE\\A*"),
         ]
         key_paths = list(searcher.Find(find_specs=find_specs))
         self.assertEqual(key_paths, ["HKEY_LOCAL_MACHINE\\Alpha"] * 2)
-        self.assertEqual(_CountingWinRegistryKey.path_reads, 1)
+        self.assertEqual(_CountingWinRegistryKey.path_builds, 1)
 
     def testFindWithNonMatchingKeyPaths(self):
         """Tests Find with specifications that do not match."""
