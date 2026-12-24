@@ -26,6 +26,11 @@ class CREGWinRegistryFile(interface.WinRegistryFile):
 
         self._creg_file.set_ascii_codepage(ascii_codepage)
 
+    @property
+    def is_corrupted(self):
+        """bool: True if the Windows Registry file is corrupted."""
+        return self._creg_file.corrupted
+
     def Close(self):
         """Closes the Windows Registry file."""
         self._creg_file.close()
@@ -111,6 +116,11 @@ class CREGWinRegistryKey(interface.WinRegistryKey):
     def class_name(self):
         """str: class name of the key or None if not available."""
         return None
+
+    @property
+    def is_corrupted(self):
+        """bool: True if the Windows Registry key is corrupted."""
+        return self._pycreg_key.corrupted
 
     @property
     def last_written_time(self):
@@ -291,6 +301,11 @@ class CREGWinRegistryValue(interface.WinRegistryValue):
     def data_type(self):
         """int: data type."""
         return self._pycreg_value.type
+
+    @property
+    def is_corrupted(self):
+        """bool: True if the Windows Registry value is corrupted."""
+        return self._pycreg_value.corrupted
 
     @property
     def name(self):

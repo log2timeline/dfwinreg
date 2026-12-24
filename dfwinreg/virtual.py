@@ -55,6 +55,17 @@ class VirtualWinRegistryKey(interface.WinRegistryKey):
         return self._registry_key.class_name
 
     @property
+    def is_corrupted(self):
+        """bool: True if the Windows Registry key is corrupted."""
+        if not self._registry_key and self._registry:
+            self._GetKeyFromRegistry()
+
+        if not self._registry_key:
+            return False
+
+        return self._registry_key.is_corrupted
+
+    @property
     def last_written_time(self):
         """dfdatetime.DateTimeValues: last written time or None."""
         if not self._registry_key and self._registry:

@@ -13,9 +13,14 @@ from tests import test_lib
 class FakePyCREGKey:
     """Fake pycreg key for testing."""
 
-    def __init__(self):
-        """Initializes a fake pycreg key."""
+    def __init__(self, corrupted=False):
+        """Initializes a fake pycreg key.
+
+        Args:
+          corrupted (Optional[bool]): True if the key is corrupted.
+        """
         super().__init__()
+        self.corrupted = corrupted
         self.number_of_sub_keys = 1
 
     # pylint: disable=invalid-name,redundant-returns-doc,unused-argument
@@ -49,18 +54,21 @@ class FakePyCREGValue:
     """Fake pycreg value for testing.
 
     Attributes:
+      corrupted (bool): True if the value is corrupted.
       name (str): name of the value.
       type (str): value type.
     """
 
-    def __init__(self, name="Test", value_type="REG_SZ"):
+    def __init__(self, name="Test", value_type="REG_SZ", corrupted=False):
         """Initializes a fake pycreg value.
 
         Args:
           name (Optional[str]): name of the value.
           value_type (Optional[str]): value type.
+          corrupted (Optional[bool]): True if the value is corrupted.
         """
         super().__init__()
+        self.corrupted = corrupted
         self.name = name
         self.type = value_type
 
@@ -73,7 +81,20 @@ class FakePyCREGValue:
 
 
 class FakePyCREGFile:
-    """Fake pycreg file for testing."""
+    """Fake pycreg file for testing.
+
+    Attributes:
+      corrupted (bool): True if the file is corrupted.
+    """
+
+    def __init__(self, corrupted=False):
+        """Initializes a fake pycreg file.
+
+        Args:
+          corrupted (Optional[bool]): True if the file is corrupted.
+        """
+        super().__init__()
+        self.corrupted = corrupted
 
     # pylint: disable=invalid-name,redundant-returns-doc
 
@@ -98,6 +119,29 @@ class CREGWinRegistryFileTest(test_lib.BaseTestCase):
     """Tests for the CREG Windows Registry file."""
 
     # pylint: disable=protected-access
+
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        registry_file = creg.CREGWinRegistryFile()
+        registry_file._creg_file = FakePyCREGFile()
+        self.assertFalse(registry_file.is_corrupted)
+
+        registry_file._creg_file = FakePyCREGFile(corrupted=True)
+        self.assertTrue(registry_file.is_corrupted)
+
+        test_path = self._GetTestFilePath(["USER.DAT"])
+        self._SkipIfPathNotExists(test_path)
+
+        registry_file = creg.CREGWinRegistryFile()
+
+        with open(test_path, "rb") as file_object:
+            registry_file.Open(file_object)
+
+            try:
+                self.assertIsInstance(registry_file.is_corrupted, bool)
+
+            finally:
+                registry_file.Close()
 
     def testOpenClose(self):
         """Tests the Open and Close functions."""
@@ -250,6 +294,14 @@ class CREGWinRegistryKeyTest(test_lib.BaseTestCase):
 
             finally:
                 registry_file.Close()
+
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        registry_key = creg.CREGWinRegistryKey(FakePyCREGKey())
+        self.assertFalse(registry_key.is_corrupted)
+
+        registry_key = creg.CREGWinRegistryKey(FakePyCREGKey(corrupted=True))
+        self.assertTrue(registry_key.is_corrupted)
 
     def testGetSubkeyByIndex(self):
         """Tests the GetSubkeyByIndex function."""
@@ -1042,6 +1094,14 @@ class CREGWinRegistryValueTest(test_lib.BaseTestCase):
 
             finally:
                 registry_file.Close()
+
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        registry_value = creg.CREGWinRegistryValue(FakePyCREGValue())
+        self.assertFalse(registry_value.is_corrupted)
+
+        registry_value = creg.CREGWinRegistryValue(FakePyCREGValue(corrupted=True))
+        self.assertTrue(registry_value.is_corrupted)
 
     def testGetDataAsObject(self):
         """Tests the GetDataAsObject function."""

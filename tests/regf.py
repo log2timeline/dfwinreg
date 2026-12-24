@@ -13,9 +13,14 @@ from tests import test_lib
 class FakePyREGFKey:
     """Fake pyregf key for testing."""
 
-    def __init__(self):
-        """Initializes a fake pyregf key."""
+    def __init__(self, corrupted=False):
+        """Initializes a fake pyregf key.
+
+        Args:
+          corrupted (Optional[bool]): True if the key is corrupted.
+        """
         super().__init__()
+        self.corrupted = corrupted
         self.number_of_sub_keys = 1
 
     # pylint: disable=invalid-name,redundant-returns-doc,unused-argument
@@ -53,6 +58,23 @@ class FakePyREGFKey:
         raise OSError("raised for testing purposes.")
 
 
+class FakePyREGFFile:
+    """Fake pyregf file for testing.
+
+    Attributes:
+      corrupted (bool): True if the file is corrupted.
+    """
+
+    def __init__(self, corrupted=False):
+        """Initializes a fake pyregf file.
+
+        Args:
+          corrupted (Optional[bool]): True if the file is corrupted.
+        """
+        super().__init__()
+        self.corrupted = corrupted
+
+
 class TestREGFWinRegistryFileWithCurrentControlSet(regf.REGFWinRegistryFile):
     """REGF Windows Registry file that contains a CurrentControlSet key."""
 
@@ -75,18 +97,21 @@ class FakePyREGFValue:
     """Fake pyregf value for testing.
 
     Attributes:
+      corrupted (bool): True if the value is corrupted.
       name (str): name of the value.
       type (str): value type.
     """
 
-    def __init__(self, name="Test", value_type="REG_SZ"):
+    def __init__(self, name="Test", value_type="REG_SZ", corrupted=False):
         """Initializes a fake pyregf value.
 
         Args:
           name (Optional[str]): name of the value.
           value_type (Optional[str]): value type.
+          corrupted (Optional[bool]): True if the value is corrupted.
         """
         super().__init__()
+        self.corrupted = corrupted
         self.name = name
         self.type = value_type
 
@@ -285,6 +310,30 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
                 select_key = registry_file.GetKeyByPath("\\Select")
                 self.assertIsInstance(select_key, regf.VirtualREGFWinRegistryKey)
                 self.assertIsNotNone(select_key.GetSubkeyByName("VirtualChild"))
+
+            finally:
+                registry_file.Close()
+
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        registry_file = regf.REGFWinRegistryFile()
+        registry_file._regf_file = FakePyREGFFile()
+        self.assertFalse(registry_file.is_corrupted)
+
+        registry_file._regf_file = FakePyREGFFile(corrupted=True)
+        self.assertTrue(registry_file.is_corrupted)
+
+        registry_file = regf.REGFWinRegistryFile()
+        self.assertFalse(registry_file.is_corrupted)
+
+        test_path = self._GetTestFilePath(["SYSTEM"])
+        self._SkipIfPathNotExists(test_path)
+
+        with open(test_path, "rb") as file_object:
+            registry_file.Open(file_object)
+
+            try:
+                self.assertFalse(registry_file.is_corrupted)
 
             finally:
                 registry_file.Close()
@@ -520,6 +569,14 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
 
             finally:
                 registry_file.Close()
+
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        registry_key = regf.REGFWinRegistryKey(FakePyREGFKey())
+        self.assertFalse(registry_key.is_corrupted)
+
+        registry_key = regf.REGFWinRegistryKey(FakePyREGFKey(corrupted=True))
+        self.assertTrue(registry_key.is_corrupted)
 
     def testGetSubkeyByIndex(self):
         """Tests the GetSubkeyByIndex function."""
@@ -1075,6 +1132,14 @@ class REGFWinRegistryValueTest(test_lib.BaseTestCase):
 
             finally:
                 registry_file.Close()
+
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        registry_value = regf.REGFWinRegistryValue(FakePyREGFValue())
+        self.assertFalse(registry_value.is_corrupted)
+
+        registry_value = regf.REGFWinRegistryValue(FakePyREGFValue(corrupted=True))
+        self.assertTrue(registry_value.is_corrupted)
 
     def testGetDataAsObject(self):
         """Tests the GetDataAsObject function."""
