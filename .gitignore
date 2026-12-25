@@ -12,14 +12,19 @@
 /.eggs
 /.tox
 /__pycache__
-/build
-/dfwinreg.egg-info
-/dist
+/build/
+/dist/
 /MANIFEST
-/MANIFEST.test_data
+/dfwinreg.egg-info
 
 # Code review files
 /.review
+
+# MacOS files
+.DS_Store
+
+# Pycharm files
+/.idea
 
 # Test coverage files
 .coverage
