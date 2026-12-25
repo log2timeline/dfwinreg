@@ -6,6 +6,7 @@ from dfwinreg import decorators
 from dfwinreg import glob2regex
 from dfwinreg import interface
 from dfwinreg import key_paths
+from dfwinreg import virtual
 
 
 class FindSpec:
@@ -406,6 +407,7 @@ class WinRegistrySearcher:
             raise ValueError("Missing Windows Registry value.")
 
         super().__init__()
+        self._found_registry_key = None
         self._win_registry = win_registry
 
     def _FindInKey(self, registry_key, find_specs, segment_index):
@@ -447,6 +449,7 @@ class WinRegistrySearcher:
                 if not has_key_path or (key_path_match and is_last_key_path_segment):
                     # TODO: add support for CompareTraits.
                     if find_spec.CompareValueName(registry_key):
+                        self._found_registry_key = registry_key
                         yield registry_key.path
 
                 at_last_key_path_segment = find_spec.AtLastKeyPathSegment(segment_index)
@@ -491,11 +494,17 @@ class WinRegistrySearcher:
             find_specs = [FindSpec()]
 
         root_registry_key = self._win_registry.GetRootKey()
-        for sub_registry_key in root_registry_key.GetSubkeys():
-            yield from self._FindInKey(sub_registry_key, find_specs, 0)
+        try:
+            for sub_registry_key in root_registry_key.GetSubkeys():
+                yield from self._FindInKey(sub_registry_key, find_specs, 0)
+        finally:
+            self._found_registry_key = None
 
     def GetKeyByPath(self, key_path):
         """Retrieves a Windows Registry key for a path specification.
+
+        Note that a key path that was just yielded by Find is not looked up again,
+        since a lookup by path scans the subkeys of every parent key.
 
         Args:
           key_path (str): key path.
@@ -503,6 +512,16 @@ class WinRegistrySearcher:
         Returns:
           WinRegistryKey: Windows Registry key or None.
         """
+        # Note that virtual keys are looked up since these are not necessarily
+        # backed by a Windows Registry file.
+        registry_key = self._found_registry_key
+        if (
+            registry_key is not None
+            and not isinstance(registry_key, virtual.VirtualWinRegistryKey)
+            and registry_key.path == key_path
+        ):
+            return registry_key
+
         return self._win_registry.GetKeyByPath(key_path)
 
     def SplitKeyPath(self, key_path):

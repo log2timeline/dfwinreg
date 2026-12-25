@@ -3,6 +3,8 @@
 
 import unittest
 
+from unittest import mock
+
 from dfwinreg import fake
 from dfwinreg import interface
 from dfwinreg import registry
@@ -920,6 +922,53 @@ class WinRegistrySearcherTest(test_lib.BaseTestCase):
             "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control"
         )
         self.assertIsNotNone(registry_key)
+
+    def testGetKeyByPathOfFoundKey(self):
+        """Tests the GetKeyByPath function on a key yielded by Find."""
+        test_path = self._GetTestFilePath(["SYSTEM"])
+        self._SkipIfPathNotExists(test_path)
+
+        win_registry = registry.WinRegistry(
+            registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
+        )
+        win_registry.OpenAndMapFile(test_path)
+
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+        find_spec = registry_searcher.FindSpec(
+            key_path_glob="HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\*"
+        )
+        with mock.patch.object(
+            win_registry, "GetKeyByPath", wraps=win_registry.GetKeyByPath
+        ) as mock_method:
+            number_of_keys = 0
+            for key_path in searcher.Find(find_specs=[find_spec]):
+                # Test that the found key is not looked up again.
+                mock_method.reset_mock()
+                registry_key = searcher.GetKeyByPath(key_path)
+                mock_method.assert_not_called()
+
+                # Test that the found key is the same as the key that is looked up.
+                expected_registry_key = win_registry.GetKeyByPath(key_path)
+                self.assertEqual(registry_key.path, expected_registry_key.path)
+                self.assertEqual(registry_key.offset, expected_registry_key.offset)
+                number_of_keys += 1
+
+                # Test that a different key path is looked up.
+                mock_method.reset_mock()
+                registry_key = searcher.GetKeyByPath("HKEY_LOCAL_MACHINE\\System")
+                self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE\\System")
+                mock_method.assert_called_once()
+
+            self.assertGreater(number_of_keys, 0)
+
+        # Test that no key is kept after the search has finished.
+        self.assertIsNone(searcher._found_registry_key)
+
+        # Test that a virtual key is looked up.
+        find_spec = registry_searcher.FindSpec(key_path="HKEY_USERS")
+        for key_path in searcher.Find(find_specs=[find_spec]):
+            self.assertEqual(key_path, "HKEY_USERS")
+            self.assertIsNone(searcher.GetKeyByPath(key_path))
 
     def testSplitKeyPath(self):
         """Tests the SplitKeyPath function."""
