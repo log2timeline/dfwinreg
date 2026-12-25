@@ -1,5 +1,6 @@
 """Windows NT Registry (REGF) objects implementation using pyregf."""
 
+import collections
 import itertools
 
 from dfdatetime import filetime as dfdatetime_filetime
@@ -30,7 +31,7 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         self._emulate_virtual_keys = False
         self._file_object = None
         self._key_helper = REGFWinRegistryKeyHelper()
-        self._pyregf_key_cache = {}
+        self._pyregf_key_cache = collections.OrderedDict()
         self._regf_file = pyregf.file()
         self._regf_file.set_ascii_codepage(ascii_codepage)
 
@@ -90,9 +91,8 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         # Note that a key path that does not exist is cached as None.
         if lookup_key_path in self._pyregf_key_cache:
             # Move the entry to the end, so that the least recently used is evicted.
-            pyregf_key = self._pyregf_key_cache.pop(lookup_key_path)
-            self._pyregf_key_cache[lookup_key_path] = pyregf_key
-            return pyregf_key
+            self._pyregf_key_cache.move_to_end(lookup_key_path)
+            return self._pyregf_key_cache[lookup_key_path]
 
         try:
             pyregf_key = self._regf_file.get_key_by_path(relative_key_path)
@@ -100,9 +100,8 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
             pyregf_key = None
 
         if len(self._pyregf_key_cache) >= self._MAXIMUM_KEY_CACHE_SIZE:
-            # Evict the least recently used entry, dictionaries preserve insertion
-            # order.
-            del self._pyregf_key_cache[next(iter(self._pyregf_key_cache))]
+            # Evict the least recently used entry.
+            self._pyregf_key_cache.popitem(last=False)
 
         self._pyregf_key_cache[lookup_key_path] = pyregf_key
         return pyregf_key
