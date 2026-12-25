@@ -218,6 +218,32 @@ class FindSpec:
 
         return segment_name == key_path_segment.upper()
 
+    def _GetKeyName(self, registry_key):
+        """Retrieves the name of a key as it appears in its key path.
+
+        Args:
+          registry_key (WinRegistryKey): Windows Registry key.
+
+        Returns:
+          str: last segment of the key path of the Windows Registry key.
+        """
+        # The name of the key cannot be used since the root key of a Windows
+        # Registry file stores an internal name, such as "CsiTool-CreateHive-{...}",
+        # instead of the name of the key it is mapped onto. The last segment is
+        # determined from the key path prefix and relative key path to prevent
+        # building the key path.
+        key_path = (getattr(registry_key, "_relative_key_path", None) or "").rstrip(
+            "\\"
+        )
+        if not key_path:
+            key_path = (getattr(registry_key, "_key_path_prefix", None) or "").rstrip(
+                "\\"
+            )
+        if not key_path:
+            key_path = registry_key.path
+
+        return key_path.rsplit("\\", maxsplit=1)[-1]
+
     def AtLastKeyPathSegment(self, segment_index):
         """Determines if a key path segment is the last one or greater.
 
@@ -288,7 +314,10 @@ class FindSpec:
               that of the find specification, False if not or if the find
               specification has no key path defined.
         """
-        key_name = registry_key.path.rsplit("\\", maxsplit=1)[-1]
+        if self._key_path_segments is None:
+            return False
+
+        key_name = self._GetKeyName(registry_key)
         return self._CompareWithKeyPathSegment(key_name, segment_index)
 
     def CompareValueName(self, registry_key):
