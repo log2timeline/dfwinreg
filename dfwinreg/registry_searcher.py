@@ -62,6 +62,7 @@ class FindSpec:
 
         super().__init__()
         self._is_regex = False
+        self._compiled_key_path_segments = None
         self._key_path_segments = None
         self._number_of_key_path_segments = 0
         self._value_name = value_name
@@ -125,6 +126,13 @@ class FindSpec:
         if self._key_path_segments is not None:
             self._number_of_key_path_segments = len(self._key_path_segments)
 
+            # Note that the key path segments of a key path are already in upper
+            # case and only regular expressions need to be compiled.
+            if self._is_regex:
+                self._compiled_key_path_segments = self._CompileKeyPathSegments()
+            else:
+                self._compiled_key_path_segments = self._key_path_segments
+
     def _CheckKeyPath(self, registry_key, search_depth):
         """Checks the key path find specification.
 
@@ -145,35 +153,9 @@ class FindSpec:
         # Note that the root has no entry in the key path segments and
         # no name to match.
         if search_depth == 0:
-            segment_name = ""
-        else:
-            segment_name = self._key_path_segments[search_depth - 1]
+            return True
 
-            if self._is_regex:
-                if isinstance(segment_name, str):
-                    # Allow '\n' to be matched by '.' and make '\w', '\W', '\b', '\B',
-                    # '\d', '\D', '\s' and '\S' Unicode safe.
-                    flags = re.DOTALL | re.IGNORECASE | re.UNICODE
-
-                    try:
-                        segment_name = re.compile(f"^{segment_name:s}$", flags=flags)
-                    except re.error:
-                        # TODO: set self._key_path_segments[search_depth - 1] to None ?
-                        return False
-
-                    self._key_path_segments[search_depth - 1] = segment_name
-
-        if search_depth > 0:
-            key_name = registry_key.path.rsplit("\\", maxsplit=1)[-1]
-            if self._is_regex:
-                # pylint: disable=no-member
-                if not segment_name.match(key_name):
-                    return False
-
-            elif segment_name != key_name.upper():
-                return False
-
-        return True
+        return self.CompareNameWithKeyPathSegment(registry_key, search_depth - 1)
 
     def _CompareWithKeyPathSegment(self, key_path_segment, segment_index):
         """Compares a key path segment against a find specification.
@@ -195,28 +177,40 @@ class FindSpec:
         ):
             return False
 
-        segment_name = self._key_path_segments[segment_index]
+        segment_name = self._compiled_key_path_segments[segment_index]
 
         if self._is_regex:
-            if isinstance(segment_name, str):
-                # Allow '\n' to be matched by '.' and make '\w', '\W', '\b', '\B',
-                # '\d', '\D', '\s' and '\S' Unicode safe.
-                flags = re.DOTALL | re.UNICODE | re.IGNORECASE
+            if segment_name is None:
+                return False
 
+            return bool(
+                segment_name.match(key_path_segment)
+            )  # pylint: disable=no-member
+
+        return segment_name == key_path_segment.upper()
+
+    def _CompileKeyPathSegments(self):
+        """Compiles the regular expressions of the key path segments.
+
+        Returns:
+          list[re.Pattern]: compiled regular expressions, where None indicates an
+              invalid regular expression.
+        """
+        # Allow '\n' to be matched by '.' and make '\w', '\W', '\b', '\B', '\d',
+        # '\D', '\s' and '\S' Unicode safe.
+        flags = re.DOTALL | re.UNICODE | re.IGNORECASE
+
+        compiled_segments = []
+        for segment_name in self._key_path_segments:
+            if isinstance(segment_name, str):
                 try:
                     segment_name = re.compile(f"^{segment_name:s}$", flags=flags)
                 except re.error:
-                    # TODO: set self._key_path_segments[segment_index] to None ?
-                    return False
+                    segment_name = None
 
-                self._key_path_segments[segment_index] = segment_name
+            compiled_segments.append(segment_name)
 
-            result = bool(
-                segment_name.match(key_path_segment)
-            )  # pylint: disable=no-member
-            return result
-
-        return segment_name == key_path_segment.upper()
+        return compiled_segments
 
     def _GetKeyName(self, registry_key):
         """Retrieves the name of a key as it appears in its key path.
