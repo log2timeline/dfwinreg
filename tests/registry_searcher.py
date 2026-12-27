@@ -124,11 +124,6 @@ class FindSpecTest(test_lib.BaseTestCase):
         result = find_spec._CheckKeyPath(registry_key, 3)
         self.assertTrue(result)
 
-        # The key path segments are not replaced by compiled regular expressions.
-        self.assertEqual(
-            find_spec._key_path_segments, ["HKEY_CURRENT_USER", "Software", "Microsoft"]
-        )
-
         # Test find specification with non-matching regular expression.
         find_spec = registry_searcher.FindSpec(
             key_path_regex=["HKEY_CURRENT_USER", "Software", "Bogus"]
@@ -155,13 +150,6 @@ class FindSpecTest(test_lib.BaseTestCase):
 
         result = find_spec._CheckKeyPath(registry_key, 3)
         self.assertFalse(result)
-
-        # The key path segments are not modified and the invalid regular
-        # expression is cached as None.
-        self.assertEqual(
-            find_spec._key_path_segments, ["HKEY_CURRENT_USER", "Software", "Mi(rosoft"]
-        )
-        self.assertIsNone(find_spec._compiled_key_path_segments[2])
 
     def testCompareWithKeyPathSegment(self):
         """Tests the _CompareWithKeyPathSegment function."""
@@ -221,7 +209,7 @@ class FindSpecTest(test_lib.BaseTestCase):
         key_path_segments = ["HKEY_CURRENT_USER", "Software", "Micro.*"]
 
         find_spec = registry_searcher.FindSpec(key_path_regex=key_path_segments)
-        compiled_segments = list(find_spec._compiled_key_path_segments)
+        compiled_segments = list(find_spec._key_path_segments)
         self.assertEqual(len(compiled_segments), 3)
 
         for _ in range(5):
@@ -230,7 +218,7 @@ class FindSpecTest(test_lib.BaseTestCase):
 
         # The segments are compiled once and reused.
         for segment, compiled_segment in zip(
-            find_spec._compiled_key_path_segments, compiled_segments
+            find_spec._key_path_segments, compiled_segments
         ):
             self.assertIsInstance(segment, re.Pattern)
             self.assertIs(segment, compiled_segment)
@@ -248,7 +236,7 @@ class FindSpecTest(test_lib.BaseTestCase):
             self.assertFalse(find_spec._CompareWithKeyPathSegment("Microsoft", 1))
 
         # The invalid regular expression is cached as None.
-        self.assertIsNone(find_spec._compiled_key_path_segments[1])
+        self.assertIsNone(find_spec._key_path_segments[1])
 
         # Test with a key path that is not a regular expression.
         key_path_segments = ["HKEY_CURRENT_USER", "Software"]

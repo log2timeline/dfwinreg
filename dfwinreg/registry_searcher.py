@@ -62,7 +62,6 @@ class FindSpec:
 
         super().__init__()
         self._is_regex = False
-        self._compiled_key_path_segments = None
         self._key_path_segments = None
         self._number_of_key_path_segments = 0
         self._value_name = value_name
@@ -129,9 +128,7 @@ class FindSpec:
             # Note that the key path segments of a key path are already in upper
             # case and only regular expressions need to be compiled.
             if self._is_regex:
-                self._compiled_key_path_segments = self._CompileKeyPathSegments()
-            else:
-                self._compiled_key_path_segments = self._key_path_segments
+                self._key_path_segments = self._CompileKeyPathSegments()
 
     def _CheckKeyPath(self, registry_key, search_depth):
         """Checks the key path find specification.
@@ -177,7 +174,7 @@ class FindSpec:
         ):
             return False
 
-        segment_name = self._compiled_key_path_segments[segment_index]
+        segment_name = self._key_path_segments[segment_index]
 
         if self._is_regex:
             if segment_name is None:
