@@ -637,7 +637,7 @@ class REGFSubkeyNameIndexCache:
         """Initializes the subkey name index cache."""
         super().__init__()
         self._subkey_lookup_counts = {}
-        self._subkey_name_indexes = {}
+        self._subkey_name_indexes = collections.OrderedDict()
         self._subkey_name_indexes_size = 0
 
     @classmethod
@@ -763,10 +763,8 @@ class REGFSubkeyNameIndexCache:
                 and self._subkey_name_indexes_size + name_index_size
                 > self._MAXIMUM_SUBKEY_INDEX_NAMES
             ):
-                # Evict the oldest index, dictionaries preserve insertion order.
-                oldest_name_index = self._subkey_name_indexes.pop(
-                    next(iter(self._subkey_name_indexes))
-                )
+                # Evict the oldest index.
+                _, oldest_name_index = self._subkey_name_indexes.popitem(last=False)
                 self._subkey_name_indexes_size -= self._GetSubkeyNameIndexSize(
                     oldest_name_index
                 )
