@@ -53,6 +53,58 @@ class FakePyREGFKey:
         raise OSError("raised for testing purposes.")
 
 
+class FakePyREGFFile:
+    """Fake pyregf file for testing.
+
+    Attributes:
+      key_paths (list[str]): key paths passed to get_key_by_path.
+    """
+
+    def __init__(self, keys):
+        """Initializes a fake pyregf file.
+
+        Args:
+          keys (dict[str, object]): pyregf keys per key path.
+        """
+        super().__init__()
+        self._keys = {
+            self._GetComparableKeyPath(key_path): pyregf_key
+            for key_path, pyregf_key in keys.items()
+        }
+        self.key_paths = []
+
+    def _GetComparableKeyPath(self, key_path):
+        """Retrieves a key path that can be compared case-insensitively.
+
+        Similar to libregf, every character is upper-cased individually, so
+        that for example "ß" is not mapped to "SS".
+
+        Args:
+          key_path (str): key path.
+
+        Returns:
+          str: comparable key path.
+        """
+        return "".join(
+            character.upper() if len(character.upper()) == 1 else character
+            for character in key_path
+        )
+
+    # pylint: disable=invalid-name
+
+    def get_key_by_path(self, key_path):
+        """Retrieves a key by path.
+
+        Args:
+          key_path (str): key path.
+
+        Returns:
+          object: pyregf key or None if not available.
+        """
+        self.key_paths.append(key_path)
+        return self._keys.get(self._GetComparableKeyPath(key_path), None)
+
+
 class TestREGFWinRegistryFileWithCurrentControlSet(regf.REGFWinRegistryFile):
     """REGF Windows Registry file that contains a CurrentControlSet key."""
 
@@ -164,6 +216,128 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
 
     # TODO: add tests for _CreateKey
     # TODO: add tests for _GetKeyByPathFromFile
+
+    def testGetKeyByPathFromFileCache(self):
+        """Tests the _GetKeyByPathFromFile function caching."""
+        # pylint: disable=invalid-name
+        test_path = self._GetTestFilePath(["NTUSER.DAT"])
+        self._SkipIfPathNotExists(test_path)
+
+        registry_file = regf.REGFWinRegistryFile()
+
+        with open(test_path, "rb") as file_object:
+            registry_file.Open(file_object)
+
+            try:
+                calls = []
+                real_regf_file = registry_file._regf_file
+                original_function = real_regf_file.get_key_by_path
+
+                class CountingFile:
+                    """Wrapper that counts get_key_by_path calls."""
+
+                    def get_key_by_path(self, path):
+                        """Retrieves a key by path and records the call."""
+                        calls.append(path)
+                        return original_function(path)
+
+                registry_file._regf_file = CountingFile()
+
+                pyregf_key = registry_file._GetKeyByPathFromFile("Software")
+                self.assertIsNotNone(pyregf_key)
+                self.assertEqual(calls, ["Software"])
+
+                # Case-insensitive hit on the cache, same pyregf key object.
+                self.assertIs(
+                    registry_file._GetKeyByPathFromFile("SOFTWARE"), pyregf_key
+                )
+                self.assertIs(
+                    registry_file._GetKeyByPathFromFile("Software"), pyregf_key
+                )
+                self.assertEqual(len(calls), 1)
+
+                # A single leading key path separator is ignored.
+                self.assertIs(
+                    registry_file._GetKeyByPathFromFile("\\Software"), pyregf_key
+                )
+                self.assertEqual(len(calls), 1)
+
+                self.assertIsNone(registry_file._GetKeyByPathFromFile("\\\\Software"))
+                self.assertEqual(len(calls), 2)
+
+                # Missing keys are cached as well.
+                self.assertIsNone(registry_file._GetKeyByPathFromFile("Bogus\\Key"))
+                self.assertIsNone(registry_file._GetKeyByPathFromFile("bogus\\key"))
+                self.assertEqual(len(calls), 3)
+
+                # The wrappers are not cached, only the pyregf keys.
+                registry_key1 = registry_file.GetKeyByPath("\\Software")
+                registry_key2 = registry_file.GetKeyByPath("\\Software")
+                self.assertIsNot(registry_key1, registry_key2)
+                self.assertEqual(registry_key1.name, registry_key2.name)
+
+                # The cache is preserved by AddVirtualKey and a virtual key takes
+                # precedence over a cached missing key.
+                self.assertIsNone(registry_file.GetKeyByPath("\\VirtualKey"))
+                number_of_entries = len(registry_file._pyregf_key_cache)
+
+                registry_file.AddVirtualKey("\\VirtualKey", pyregf_key)
+                self.assertEqual(
+                    len(registry_file._pyregf_key_cache), number_of_entries
+                )
+                self.assertIsNotNone(registry_file.GetKeyByPath("\\VirtualKey"))
+
+            finally:
+                registry_file._regf_file = real_regf_file
+                registry_file.Close()
+
+            # The cache is cleared by Close.
+            self.assertGreater(number_of_entries, 0)
+            self.assertEqual(len(registry_file._pyregf_key_cache), 0)
+
+    def testGetKeyByPathFromFileCacheEviction(self):
+        """Tests the _GetKeyByPathFromFile function cache eviction."""
+        # pylint: disable=invalid-name
+        pyregf_key = FakePyREGFKey()
+
+        registry_file = regf.REGFWinRegistryFile()
+        registry_file._regf_file = FakePyREGFFile({"Software": pyregf_key})
+        setattr(registry_file, "_MAXIMUM_KEY_CACHE_SIZE", 3)
+
+        # The key that is looked up repeatedly remains cached.
+        for index in range(10):
+            self.assertIs(registry_file._GetKeyByPathFromFile("Software"), pyregf_key)
+            self.assertIsNone(registry_file._GetKeyByPathFromFile(f"Bogus{index:d}"))
+            self.assertLessEqual(len(registry_file._pyregf_key_cache), 3)
+
+        self.assertEqual(
+            list(registry_file._pyregf_key_cache), ["BOGUS8", "SOFTWARE", "BOGUS9"]
+        )
+        self.assertEqual(registry_file._regf_file.key_paths.count("Software"), 1)
+
+    def testGetKeyByPathFromFileCacheNonASCII(self):
+        """Tests the _GetKeyByPathFromFile function caching of non-ASCII paths."""
+        pyregf_key = FakePyREGFKey()
+
+        # Look up the missing ASCII key path first.
+        registry_file = regf.REGFWinRegistryFile()
+        registry_file._regf_file = FakePyREGFFile({"\\Straße": pyregf_key})
+
+        self.assertIsNone(registry_file._GetKeyByPathFromFile("\\STRASSE"))
+        self.assertIs(registry_file._GetKeyByPathFromFile("\\Straße"), pyregf_key)
+        self.assertEqual(len(registry_file._pyregf_key_cache), 2)
+
+        # Repeated lookups of the same non-ASCII key path are cached.
+        self.assertIs(registry_file._GetKeyByPathFromFile("\\Straße"), pyregf_key)
+        self.assertEqual(registry_file._regf_file.key_paths, ["\\STRASSE", "\\Straße"])
+
+        # Look up the non-ASCII key path first.
+        registry_file = regf.REGFWinRegistryFile()
+        registry_file._regf_file = FakePyREGFFile({"\\Straße": pyregf_key})
+
+        self.assertIs(registry_file._GetKeyByPathFromFile("\\Straße"), pyregf_key)
+        self.assertIsNone(registry_file._GetKeyByPathFromFile("\\STRASSE"))
+        self.assertEqual(len(registry_file._pyregf_key_cache), 2)
 
     def testGetCurrentControlSetKey(self):
         """Tests the _GetCurrentControlSetKey function."""
@@ -296,8 +470,14 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
 
         registry_file = regf.REGFWinRegistryFile()
 
+        # A key that was looked up before opening the file is not cached.
+        self.assertIsNone(registry_file._GetKeyByPathFromFile("Software"))
+        self.assertEqual(len(registry_file._pyregf_key_cache), 1)
+
         with open(test_path, "rb") as file_object:
             registry_file.Open(file_object)
+            self.assertEqual(len(registry_file._pyregf_key_cache), 0)
+            self.assertIsNotNone(registry_file._GetKeyByPathFromFile("Software"))
             registry_file.Close()
 
     def testGetRootKey(self):
