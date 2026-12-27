@@ -1,5 +1,6 @@
 """Windows NT Registry (REGF) objects implementation using pyregf."""
 
+import collections
 import itertools
 
 from dfdatetime import filetime as dfdatetime_filetime
@@ -16,6 +17,9 @@ from dfwinreg import key_paths
 class REGFWinRegistryFile(interface.WinRegistryFile):
     """Implementation of a Windows Registry file using pyregf."""
 
+    # Maximum number of key path lookups to cache.
+    _MAXIMUM_KEY_CACHE_SIZE = 4096
+
     def __init__(self, ascii_codepage="cp1252", key_path_prefix=""):
         """Initializes the Windows Registry file.
 
@@ -27,6 +31,7 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         self._emulate_virtual_keys = False
         self._file_object = None
         self._key_helper = REGFWinRegistryKeyHelper()
+        self._pyregf_key_cache = collections.OrderedDict()
         self._regf_file = pyregf.file()
         self._regf_file.set_ascii_codepage(ascii_codepage)
 
@@ -78,10 +83,33 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
         Returns:
           pyregf.key: Windows Registry key or None if not available.
         """
+        # Note that str.upper() applies full Unicode case mapping, for example
+        # "ß" is mapped to "SS", whereas libregf compares key names one character
+        # at a time. Hence only ASCII key paths are upper-cased, which ensures
+        # that a non-ASCII key path cannot collide with an ASCII key path.
+        #
+        # Also note that libregf ignores a single leading key path separator.
+        lookup_key_path = relative_key_path.removeprefix("\\")
+        if lookup_key_path.isascii():
+            lookup_key_path = lookup_key_path.upper()
+
+        # Note that a key path that does not exist is cached as None.
+        if lookup_key_path in self._pyregf_key_cache:
+            # Move the entry to the end, so that the least recently used is evicted.
+            self._pyregf_key_cache.move_to_end(lookup_key_path)
+            return self._pyregf_key_cache[lookup_key_path]
+
         try:
-            return self._regf_file.get_key_by_path(relative_key_path)
+            pyregf_key = self._regf_file.get_key_by_path(relative_key_path)
         except OSError:
-            return None
+            pyregf_key = None
+
+        if len(self._pyregf_key_cache) >= self._MAXIMUM_KEY_CACHE_SIZE:
+            # Evict the least recently used entry.
+            self._pyregf_key_cache.popitem(last=False)
+
+        self._pyregf_key_cache[lookup_key_path] = pyregf_key
+        return pyregf_key
 
     def AddCurrentControlSetKey(self):
         """Adds a virtual current control set key.
@@ -117,6 +145,7 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
 
     def Close(self):
         """Closes the Windows Registry file."""
+        self._pyregf_key_cache.clear()
         self._regf_file.close()
         self._file_object = None
 
@@ -173,6 +202,7 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
           bool: True if successful or False if not.
         """
         self._file_object = file_object
+        self._pyregf_key_cache.clear()
         self._regf_file.open_file_object(self._file_object)
 
         return True
