@@ -438,6 +438,13 @@ class RegistryTest(test_lib.BaseTestCase):
         registry_key = win_registry._GetClassesRootVirtualKey("\\Bogus")
         self.assertIsNone(registry_key)
 
+        # Test key path suffixes with successive key path separators.
+        registry_key = win_registry._GetClassesRootVirtualKey("\\\\")
+        self.assertIsNone(registry_key)
+
+        registry_key = win_registry._GetClassesRootVirtualKey("\\\\.txt")
+        self.assertIsNone(registry_key)
+
         with self.assertRaises(RuntimeError):
             win_registry._GetClassesRootVirtualKey(".txt")
 
@@ -941,6 +948,9 @@ class RegistryTest(test_lib.BaseTestCase):
         self.assertIsNone(registry_key)
 
         # Test key paths with successive key path separators.
+        registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\\\")
+        self.assertIsNone(registry_key)
+
         registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\\\.txt")
         self.assertIsNone(registry_key)
 
@@ -988,6 +998,16 @@ class RegistryTest(test_lib.BaseTestCase):
 
         registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\Bogus")
         self.assertIsNone(registry_key)
+
+        # Test key paths with successive key path separators.
+        for key_path in (
+            "HKEY_CLASSES_ROOT\\\\",
+            "HKEY_CLASSES_ROOT\\\\.txt",
+            "HKCR\\\\",
+            "HKCR\\\\.txt",
+        ):
+            registry_key = win_registry.GetKeyByPath(key_path)
+            self.assertIsNone(registry_key)
 
     def testGetRegistryFileMappingOnNTUserDat(self):
         """Tests the GetRegistryFileMapping function on a NTUSER.DAT file."""

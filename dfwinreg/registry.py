@@ -294,6 +294,11 @@ class WinRegistry:
                 relative_key_path="HKEY_CLASSES_ROOT",
             )
 
+        # Note that not every Windows Registry file back-end rejects successive
+        # key path separators.
+        if relative_key_path[0] == definitions.KEY_PATH_SEPARATOR:
+            return None
+
         key_path = definitions.KEY_PATH_SEPARATOR.join(
             [self._LOCAL_MACHINE_SOFTWARE_CLASSES_KEY_PATH, relative_key_path]
         )
