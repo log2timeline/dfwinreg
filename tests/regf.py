@@ -933,14 +933,22 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
                 key_helper._subkey_name_index_cache._subkey_name_indexes_size, 25
             )
 
-        # Only the oldest indexes are evicted.
+        # Only the least recently used indexes are evicted.
+        name_index_cache = key_helper._subkey_name_index_cache
         self.assertEqual(
-            list(key_helper._subkey_name_index_cache._subkey_name_indexes),
-            [("", 3000), ("", 4000)],
+            list(name_index_cache._subkey_name_indexes), [("", 3000), ("", 4000)]
         )
+        self.assertEqual(name_index_cache._subkey_name_indexes_size, 20)
+
+        for offset in (3000, 5000):
+            pyregf_key = FakeNamedPyREGFKey(offset, "Wide", names)
+            registry_key = regf.REGFWinRegistryKey(pyregf_key, key_helper=key_helper)
+            self.assertIsNotNone(registry_key.GetSubkeyByName("key9"))
+
         self.assertEqual(
-            key_helper._subkey_name_index_cache._subkey_name_indexes_size, 20
+            list(name_index_cache._subkey_name_indexes), [("", 3000), ("", 5000)]
         )
+        self.assertEqual(name_index_cache._subkey_name_indexes_size, 20)
 
     def testGetSubkeyByNameIndexBounds(self):
         """Tests that the subkey name index skips small and oversized keys."""
@@ -1014,6 +1022,66 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
                 len(name_index_cache._subkey_name_indexes),
                 name_index_cache._subkey_name_indexes_size,
             )
+
+    def testGetSubkeyByNameIndexLookupCounts(self):
+        """Tests that the number of tracked lookup counts is bounded."""
+        key_helper = regf.REGFWinRegistryKeyHelper()
+        name_index_cache = key_helper._subkey_name_index_cache
+        setattr(name_index_cache, "_MAXIMUM_SUBKEY_LOOKUP_COUNTS", 2)
+
+        names = [f"Key{index:d}" for index in range(10)]
+        registry_keys = [
+            regf.REGFWinRegistryKey(
+                FakeNamedPyREGFKey(offset, "Wide", names), key_helper=key_helper
+            )
+            for offset in (1000, 2000, 3000)
+        ]
+        for registry_key in registry_keys[:2]:
+            self.assertIsNotNone(registry_key.GetSubkeyByName("key1"))
+
+        # Another lookup of a tracked key does not clear the lookup counts.
+        self.assertIsNotNone(registry_keys[0].GetSubkeyByName("key1"))
+        self.assertEqual(
+            name_index_cache._subkey_lookup_counts, {("", 1000): 2, ("", 2000): 1}
+        )
+
+        # A lookup of a key that is not tracked clears the lookup counts.
+        self.assertIsNotNone(registry_keys[2].GetSubkeyByName("key1"))
+        self.assertEqual(name_index_cache._subkey_lookup_counts, {("", 3000): 1})
+
+    def testGetSubkeyByNameIndexReadError(self):
+        """Tests the subkey name index on a key with an unreadable sub key."""
+
+        class FakeErrorPyREGFKey(FakeNamedPyREGFKey):
+            """Fake pyregf key that fails to read the sub key with index 5."""
+
+            # pylint: disable=missing-raises-doc
+
+            def get_sub_key(self, sub_key_index):
+                """Retrieves a specific sub key.
+
+                Args:
+                  sub_key_index (int): index of the sub key.
+
+                Returns:
+                  FakeNamedPyREGFKey: sub key.
+                """
+                if sub_key_index == 5:
+                    raise OSError("raised for testing purposes.")
+
+                return super().get_sub_key(sub_key_index)
+
+        names = [f"Key{index:d}" for index in range(10)]
+        pyregf_key = FakeErrorPyREGFKey(1000, "Wide", names)
+        key_helper = regf.REGFWinRegistryKeyHelper()
+        registry_key = regf.REGFWinRegistryKey(pyregf_key, key_helper=key_helper)
+
+        for _ in range(5):
+            self.assertEqual(registry_key.GetSubkeyByName("key9").name, "Key9")
+
+        # The sub keys are only scanned once to build the index.
+        self.assertEqual(pyregf_key.by_index_calls, 5)
+        self.assertEqual(pyregf_key.by_name_calls, 5)
 
     def testGetSubkeyByNameIndexVirtualKey(self):
         """Tests the subkey name index with a virtual key of another file."""
@@ -1121,6 +1189,22 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
         self.assertEqual(registry_keys[1].GetSubkeyByName("class5").name, "Class5")
         self.assertIsNone(registry_keys[1].GetSubkeyByName("value5"))
 
+    def testGetSubkeyByNameIndexReplacedVirtualKey(self):
+        """Tests the subkey name index after a virtual key was replaced."""
+        key_helper = regf.REGFWinRegistryKeyHelper()
+
+        for prefix in ("Old", "New"):
+            names = [f"{prefix:s}{index:d}" for index in range(10)]
+            key_helper.AddVirtualKey(
+                "\\Virtual", FakeNamedPyREGFKey(1000, "Key", names), replace=True
+            )
+            registry_key = key_helper.GetKeyByPath("", "Virtual")
+            for _ in range(3):
+                sub_registry_key = registry_key.GetSubkeyByName(f"{prefix:s}5")
+                self.assertEqual(sub_registry_key.name, f"{prefix:s}5")
+
+        self.assertIsNone(registry_key.GetSubkeyByName("Old5"))
+
     def testGetSubkeyByNameIndexFile(self):
         """Tests the subkey name index against pyregf on a wide key."""
         test_path = self._GetTestFilePath(["SYSTEM"])
@@ -1163,6 +1247,20 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
 
     def testGetSubkeyByPath(self):
         """Tests the GetSubkeyByPath function."""
+
+        class FakeErrorPyREGFKey(FakeNamedPyREGFKey):
+            """Fake pyregf key that fails to retrieve a sub key by name."""
+
+            # pylint: disable=missing-raises-doc,unused-argument
+
+            def get_sub_key_by_name(self, name):
+                """Retrieves a sub key by name.
+
+                Args:
+                  name (str): name of the sub key.
+                """
+                raise OSError("raised for testing purposes.")
+
         test_path = self._GetTestFilePath(["NTUSER.DAT"])
         self._SkipIfPathNotExists(test_path)
 
@@ -1188,6 +1286,9 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
 
                 # OSError from pyregf must return None.
                 failing_key = regf.REGFWinRegistryKey(FakePyREGFKey())
+                self.assertIsNone(failing_key.GetSubkeyByPath("Software\\Microsoft"))
+
+                failing_key = regf.REGFWinRegistryKey(FakeErrorPyREGFKey(100, "Error"))
                 self.assertIsNone(failing_key.GetSubkeyByPath("Software"))
 
             finally:

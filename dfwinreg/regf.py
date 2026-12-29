@@ -136,7 +136,6 @@ class REGFWinRegistryFile(interface.WinRegistryFile):
           ValueError: if the virtual key already exists and replace is False.
         """
         self._key_helper.AddVirtualKey(relative_key_path, pyregf_key, replace=replace)
-        self._key_helper.ClearCaches()
         self._emulate_virtual_keys = True
 
     def Close(self):
@@ -746,8 +745,10 @@ class REGFSubkeyNameIndexCache:
 
             lookup_count = self._subkey_lookup_counts.get(lookup_key, 0) + 1
             if lookup_count < self._SUBKEY_INDEX_LOOKUP_THRESHOLD:
-                if len(self._subkey_lookup_counts) >= (
-                    self._MAXIMUM_SUBKEY_LOOKUP_COUNTS
+                if (
+                    lookup_count == 1
+                    and len(self._subkey_lookup_counts)
+                    >= self._MAXIMUM_SUBKEY_LOOKUP_COUNTS
                 ):
                     self._subkey_lookup_counts.clear()
                 self._subkey_lookup_counts[lookup_key] = lookup_count
@@ -763,14 +764,18 @@ class REGFSubkeyNameIndexCache:
                 and self._subkey_name_indexes_size + name_index_size
                 > self._MAXIMUM_SUBKEY_INDEX_NAMES
             ):
-                # Evict the oldest index.
-                _, oldest_name_index = self._subkey_name_indexes.popitem(last=False)
+                # Evict the least recently used index.
+                _, evicted_name_index = self._subkey_name_indexes.popitem(last=False)
                 self._subkey_name_indexes_size -= self._GetSubkeyNameIndexSize(
-                    oldest_name_index
+                    evicted_name_index
                 )
 
             self._subkey_name_indexes_size += name_index_size
             self._subkey_name_indexes[lookup_key] = name_index
+
+        else:
+            # Move the index to the end, so that the least recently used is evicted.
+            self._subkey_name_indexes.move_to_end(lookup_key)
 
         if name_index is self._NOT_INDEXED:
             return False, None
@@ -823,10 +828,13 @@ class REGFWinRegistryKeyHelper(interface.WinRegistryKeyHelper):
           ValueError: if the virtual key already exists and replace is False.
         """
         lookup_key_path = relative_key_path.upper()
-        if lookup_key_path in self._virtual_keys_by_path:
-            if not replace:
-                raise ValueError(f"Key: {relative_key_path:s} already set")
+        if lookup_key_path in self._virtual_keys_by_path and not replace:
+            raise ValueError(f"Key: {relative_key_path:s} already set")
 
+        # Note that the key path can have been indexed with another key.
+        self.ClearCaches()
+
+        if lookup_key_path in self._virtual_keys_by_path:
             self._virtual_keys_by_path[lookup_key_path] = (
                 relative_key_path,
                 pyregf_key,
