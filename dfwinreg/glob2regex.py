@@ -33,6 +33,11 @@ def Glob2Regex(glob_pattern):
         glob_pattern_index += 1
 
         if character == "*":
+            while (
+                glob_pattern_index < glob_pattern_length
+                and glob_pattern[glob_pattern_index] == "*"
+            ):
+                glob_pattern_index += 1
             regex_pattern.append(".*")
 
         elif character == "?":

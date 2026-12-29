@@ -379,11 +379,7 @@ class WinRegistryValue:
         Returns:
           bool: True if the data is an integer, False otherwise.
         """
-        return self.data_type in (
-            definitions.REG_DWORD,
-            definitions.REG_DWORD_BIG_ENDIAN,
-            definitions.REG_QWORD,
-        )
+        return self.data_type in definitions.INTEGER_VALUE_TYPES
 
     def DataIsMultiString(self):
         """Determines, based on the data type, if the data is a multi string.

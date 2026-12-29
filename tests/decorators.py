@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the decorators."""
 
+import inspect
 import unittest
 import warnings
 
@@ -49,6 +50,14 @@ class DeprecatedTest(test_lib.BaseTestCase):
 
             self.assertEqual(result, "deprecated_result")
             self.assertEqual(len(warning), 0)
+
+        # functools.wraps preserves metadata and signature.
+        self.assertEqual(TestClass.DeprecatedMethod.__name__, "DeprecatedMethod")
+        self.assertEqual(TestClass.DeprecatedMethod.__doc__, "Deprecated test method.")
+        self.assertTrue(hasattr(TestClass.DeprecatedMethod, "__wrapped__"))
+        self.assertEqual(
+            list(inspect.signature(test_object.DeprecatedMethod).parameters), []
+        )
 
 
 if __name__ == "__main__":

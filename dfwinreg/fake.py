@@ -46,11 +46,10 @@ class FakeWinRegistryFile(interface.WinRegistryFile):
         path_segments = key_paths.SplitKeyPath(key_path)
         parent_key = self._root_key
         for path_segment in path_segments:
-            try:
+            subkey = parent_key.GetSubkeyByName(path_segment)
+            if not subkey:
                 subkey = FakeWinRegistryKey(path_segment)
                 parent_key.AddSubkey(subkey.name, subkey)
-            except KeyError:
-                subkey = parent_key.GetSubkeyByName(path_segment)
 
             parent_key = subkey
 
@@ -69,7 +68,10 @@ class FakeWinRegistryFile(interface.WinRegistryFile):
           WinRegistryKey: Windows Registry key or None if not available.
         """
         relative_key_path = self._GetRelativeKeyPath(key_path)
-        if relative_key_path is None:
+        if (
+            relative_key_path is None
+            or definitions.KEY_PATH_SEPARATOR * 2 in relative_key_path
+        ):
             return None
 
         path_segments = key_paths.SplitKeyPath(relative_key_path)
