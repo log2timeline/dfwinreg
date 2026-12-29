@@ -3,6 +3,7 @@
 import weakref
 
 from dfwinreg import definitions
+from dfwinreg import errors
 from dfwinreg import key_paths
 from dfwinreg import regf
 from dfwinreg import virtual
@@ -177,27 +178,22 @@ class WinRegistry:
         """Cleans up the Windows Registry object."""
         self.Close()
 
-    @staticmethod
-    def _KeyPathHasPrefix(key_path_upper, key_path_prefix_upper):
-        """Determines if a key path has a prefix on a path-segment boundary.
+    @classmethod
+    def _AttachUserSoftwareClassesKey(
+        cls, ntuser_registry_file, usrclass_registry_file
+    ):
+        """Attaches UsrClass.dat as a virtual \\Software\\Classes key on NTUSER.DAT.
 
         Args:
-          key_path_upper (str): Windows Registry key path in upper case.
-          key_path_prefix_upper (str): key path prefix in upper case.
-
-        Returns:
-          bool: True if the key path matches the prefix on a segment boundary.
+          ntuser_registry_file (REGFWinRegistryFile): NTUSER.DAT Registry file.
+          usrclass_registry_file (WinRegistryFile): UsrClass.dat Registry file.
         """
-        if not key_path_prefix_upper or not key_path_upper.startswith(
-            key_path_prefix_upper
-        ):
-            return False
-
-        prefix_length = len(key_path_prefix_upper)
-        return (
-            len(key_path_upper) == prefix_length
-            or key_path_upper[prefix_length] == definitions.KEY_PATH_SEPARATOR
-        )
+        registry_key = usrclass_registry_file.GetRootKey()
+        if registry_key and isinstance(registry_key, regf.REGFWinRegistryKey):
+            # pylint: disable=protected-access
+            ntuser_registry_file.AddVirtualKey(
+                "\\Software\\Classes", registry_key._pyregf_key, replace=True
+            )
 
     def _GetCachedFileByPath(self, key_path_upper):
         """Retrieves a cached Windows Registry file for a key path.
@@ -527,6 +523,9 @@ class WinRegistry:
         user_key_name, _, key_path_suffix = key_path_suffix[1:].partition(
             definitions.KEY_PATH_SEPARATOR
         )
+        if not user_key_name:
+            return None
+
         user_key_name = user_key_name.upper()
 
         # HKEY_USERS\.DEFAULT is an alias for HKEY_USERS\S-1-5-18 which is
@@ -551,7 +550,15 @@ class WinRegistry:
         if not profile_path_value:
             return None
 
-        profile_path = profile_path_value.GetDataAsObject()
+        try:
+            profile_path = profile_path_value.GetDataAsObject()
+        except errors.WinRegistryValueError:
+            return None
+
+        if not isinstance(profile_path, str):
+            return None
+
+        profile_path = profile_path.rstrip(definitions.KEY_PATH_SEPARATOR)
         if not profile_path:
             return None
 
@@ -606,8 +613,10 @@ class WinRegistry:
             virtual_key_path_length,
             virtual_key_callback,
         ) in self._VIRTUAL_KEYS_UPPER:
-            if key_path_upper.startswith(virtual_key_path_upper):
-                key_path_suffix = key_path[virtual_key_path_length:]
+            if self._KeyPathHasPrefix(key_path_upper, virtual_key_path_upper):
+                key_path_suffix = (
+                    key_path[virtual_key_path_length:] or definitions.KEY_PATH_SEPARATOR
+                )
 
                 callback_function = getattr(self, virtual_key_callback)
                 virtual_key = callback_function(key_path_suffix)
@@ -615,6 +624,28 @@ class WinRegistry:
                     return virtual_key
 
         return None
+
+    @classmethod
+    def _KeyPathHasPrefix(cls, key_path_upper, key_path_prefix_upper):
+        """Determines if a key path has a prefix on a path-segment boundary.
+
+        Args:
+          key_path_upper (str): Windows Registry key path in upper case.
+          key_path_prefix_upper (str): key path prefix in upper case.
+
+        Returns:
+          bool: True if the key path matches the prefix on a segment boundary.
+        """
+        if not key_path_prefix_upper or not key_path_upper.startswith(
+            key_path_prefix_upper
+        ):
+            return False
+
+        prefix_length = len(key_path_prefix_upper)
+        return (
+            len(key_path_upper) == prefix_length
+            or key_path_upper[prefix_length] == definitions.KEY_PATH_SEPARATOR
+        )
 
     def _OpenFile(self, path):
         """Opens a Windows Registry file.
@@ -634,17 +665,16 @@ class WinRegistry:
 
     def Close(self):
         """Closes all mapped Windows Registry files."""
-        for key_path_prefix_upper, registry_file in self._registry_files.items():
-            self._registry_files[key_path_prefix_upper] = None
-            if registry_file:
-                registry_file.Close()
-
-        for profile_path_upper, registry_file in self._user_registry_files.items():
-            self._user_registry_files[profile_path_upper] = None
-            if registry_file:
-                registry_file.Close()
-
+        registry_files = list(self._registry_files.values())
+        registry_files.extend(self._user_registry_files.values())
+        self._registry_files.clear()
+        self._user_registry_files.clear()
+        self._mapped_version += 1
         self._root_key = None
+
+        for registry_file in registry_files:
+            if registry_file:
+                registry_file.Close()
 
     def GetKeyByPath(self, key_path):
         """Retrieves the key for a specific path.
@@ -716,19 +746,26 @@ class WinRegistry:
         if not candidate_mappings:
             return ""
 
-        if len(candidate_mappings) == 1:
+        key_path_prefixes = frozenset(
+            mapping.key_path_prefix for mapping in candidate_mappings
+        )
+
+        if len(key_path_prefixes) == 1:
             return candidate_mappings[0].key_path_prefix
 
-        key_path_prefixes = frozenset(
-            [mapping.key_path_prefix for mapping in candidate_mappings]
-        )
-
-        expected_key_path_prefixes = frozenset(
-            ["HKEY_CURRENT_USER", "HKEY_CURRENT_USER\\Software\\Classes"]
-        )
-
-        if key_path_prefixes == expected_key_path_prefixes:
-            return "HKEY_CURRENT_USER"
+        # NTUSER.DAT, SYSTEM.DAT and USER.DAT can contain
+        # \Software\Microsoft\Windows\CurrentVersion, which also matches the
+        # Windows 2000, XP and 2003 UsrClass.dat mapping.
+        for key_path_prefix in (
+            "HKEY_CURRENT_USER",
+            "HKEY_LOCAL_MACHINE",
+            "HKEY_USERS",
+        ):
+            expected_key_path_prefixes = frozenset(
+                [key_path_prefix, "HKEY_CURRENT_USER\\Software\\Classes"]
+            )
+            if key_path_prefixes == expected_key_path_prefixes:
+                return key_path_prefix
 
         raise RuntimeError("Unable to resolve Windows Registry file mapping.")
 
@@ -739,21 +776,6 @@ class WinRegistry:
           VirtualWinRegistryKey: Windows Registry root key.
         """
         return self._GetRootVirtualKey()
-
-    @staticmethod
-    def _AttachUserSoftwareClassesKey(ntuser_registry_file, usrclass_registry_file):
-        """Attaches UsrClass.dat as a virtual \\Software\\Classes key on NTUSER.DAT.
-
-        Args:
-          ntuser_registry_file (REGFWinRegistryFile): NTUSER.DAT Registry file.
-          usrclass_registry_file (WinRegistryFile): UsrClass.dat Registry file.
-        """
-        registry_key = usrclass_registry_file.GetRootKey()
-        if registry_key and isinstance(registry_key, regf.REGFWinRegistryKey):
-            # pylint: disable=protected-access
-            ntuser_registry_file.AddVirtualKey(
-                "\\Software\\Classes", registry_key._pyregf_key, replace=True
-            )
 
     def MapFile(self, key_path_prefix, registry_file):
         """Maps the Windows Registry file to a specific key path prefix.
@@ -769,6 +791,7 @@ class WinRegistry:
             previous_registry_file.Close()
 
         self._mapped_version += 1
+        self._root_key = None
         self._registry_files[key_path_prefix_upper] = registry_file
         registry_file.SetKeyPathPrefix(key_path_prefix)
 
@@ -801,7 +824,7 @@ class WinRegistry:
         elif key_path_prefix_upper == "HKEY_LOCAL_MACHINE\\SYSTEM" and isinstance(
             registry_file, regf.REGFWinRegistryFile
         ):
-            registry_file.AddCurrentControlSetKey()
+            registry_file.AddCurrentControlSetKey(replace=True)
 
     def MapUserFile(self, profile_path, registry_file):
         """Maps the user Windows Registry file to a specific profile path.
@@ -816,6 +839,7 @@ class WinRegistry:
             previous_registry_file.Close()
 
         self._mapped_version += 1
+        self._root_key = None
         self._user_registry_files[profile_path_upper] = registry_file
 
     def OpenAndMapFile(self, path):
@@ -826,7 +850,12 @@ class WinRegistry:
         """
         registry_file = self._OpenFile(path)
         if registry_file:
-            key_path_prefix = self.GetRegistryFileMapping(registry_file)
+            try:
+                key_path_prefix = self.GetRegistryFileMapping(registry_file)
+            except RuntimeError:
+                registry_file.Close()
+                raise
+
             self.MapFile(key_path_prefix, registry_file)
 
     def SplitKeyPath(self, key_path):

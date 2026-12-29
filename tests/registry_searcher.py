@@ -44,9 +44,10 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertIsNotNone(find_spec)
 
         find_spec = registry_searcher.FindSpec(
-            key_path_regex="HKEY_CURRENT_USER\\.*\\Microsoft"
+            key_path_regex="HKEY_CURRENT_USER\\\\.*\\\\Microsoft"
         )
         self.assertIsNotNone(find_spec)
+        self.assertEqual(find_spec._number_of_key_path_segments, 3)
 
         find_spec = registry_searcher.FindSpec(
             key_path_regex=["HKEY_CURRENT_USER", ".*", "Microsoft"]
@@ -297,6 +298,9 @@ class FindSpecTest(test_lib.BaseTestCase):
 
     def testAtMaximumDepth(self):
         """Tests the AtMaximumDepth function."""
+        find_spec = registry_searcher.FindSpec()
+        self.assertFalse(find_spec.AtMaximumDepth(0))
+
         find_spec = registry_searcher.FindSpec(
             key_path="HKEY_CURRENT_USER\\Software\\Microsoft"
         )
@@ -400,10 +404,22 @@ class FindSpecTest(test_lib.BaseTestCase):
         )
         self.assertTrue(find_spec.CompareNameWithKeyPathSegment(registry_key, 2))
 
-        # A key without a key path prefix and relative key path uses its path.
+        # A key without a key path prefix and relative key path uses its path,
+        # stripping any trailing key path separator.
         registry_key = _CustomPathWinRegistryKey("Internal")
         self.assertTrue(find_spec.CompareNameWithKeyPathSegment(registry_key, 1))
         self.assertFalse(find_spec.CompareNameWithKeyPathSegment(registry_key, 2))
+
+        class _TrailingSeparatorPathKey(fake.FakeWinRegistryKey):
+            """Fake key whose custom path ends with a separator."""
+
+            @property
+            def path(self):
+                """str: Windows Registry key path."""
+                return "HKEY_CURRENT_USER\\Software\\"
+
+        trailing_key = _TrailingSeparatorPathKey("Internal")
+        self.assertTrue(find_spec.CompareNameWithKeyPathSegment(trailing_key, 1))
 
     def testCompareValueName(self):
         """Tests the CompareValueName function."""

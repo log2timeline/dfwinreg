@@ -105,6 +105,10 @@ class FakeWinRegistryFileTest(FakeWinRegTestCase):
         registry_key = registry_file.GetKeyByPath("HKEY_LOCAL_MACHINESoftware")
         self.assertIsNone(registry_key)
 
+        # Successive key path separators must not resolve, matching REGF and CREG.
+        for bad_path in ("\\\\", "\\\\Software", "\\Test\\\\Path"):
+            self.assertIsNone(registry_file.GetKeyByPath(bad_path))
+
         # Updating key path prefix propagates to existing keys.
         registry_file.SetKeyPathPrefix("HKEY_CURRENT_USER")
         registry_key = registry_file.GetKeyByPath("\\Software")
