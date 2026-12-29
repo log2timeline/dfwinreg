@@ -114,7 +114,19 @@ class KeyPathTest(test_lib.BaseTestCase):
         )
         self.assertEqual(path_segments, expected_path_segments)
 
-        # TODO: improve test coverage.
+        # Default separator, leading, trailing, and repeated separators.
+        self.assertEqual(
+            key_paths.SplitKeyPath("\\HKEY_CURRENT_USER\\\\Software\\Microsoft\\"),
+            expected_path_segments,
+        )
+        self.assertEqual(key_paths.SplitKeyPath(""), [])
+        self.assertEqual(key_paths.SplitKeyPath("\\"), [])
+
+        # Custom separator.
+        self.assertEqual(
+            key_paths.SplitKeyPath("A/B//C/", path_separator="/"),
+            ["A", "B", "C"],
+        )
 
 
 if __name__ == "__main__":

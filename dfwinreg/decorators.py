@@ -1,11 +1,13 @@
 """Function decorators."""
 
+import functools
 import warnings
 
 
 def deprecated(function):  # pylint: disable=invalid-name
     """Decorator to mark functions or methods as deprecated."""
 
+    @functools.wraps(function)
     def IssueDeprecationWarning(*args, **kwargs):
         """Issue a deprecation warning."""
         warnings.warn(
@@ -16,7 +18,4 @@ def deprecated(function):  # pylint: disable=invalid-name
 
         return function(*args, **kwargs)
 
-    IssueDeprecationWarning.__name__ = function.__name__
-    IssueDeprecationWarning.__doc__ = function.__doc__
-    IssueDeprecationWarning.__dict__.update(function.__dict__)
     return IssueDeprecationWarning
