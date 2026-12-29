@@ -50,17 +50,26 @@ class FakePyCREGValue:
 
     Attributes:
       name (str): name of the value.
-      type (str): value type.
+      type (int): value type.
     """
 
-    def __init__(self, name="Test", value_type="REG_SZ"):
+    # pylint: disable=invalid-name
+
+    def __init__(
+        self,
+        exception=None,
+        name="Test",
+        value_type=definitions.REG_SZ,
+    ):
         """Initializes a fake pycreg value.
 
         Args:
+          exception (Optional[Exception]): exception to raise on reads.
           name (Optional[str]): name of the value.
-          value_type (Optional[str]): value type.
+          value_type (Optional[int]): value type.
         """
         super().__init__()
+        self._exception = exception or OSError("raised for testing purposes.")
         self.name = name
         self.type = value_type
 
@@ -69,7 +78,19 @@ class FakePyCREGValue:
     @property
     def data(self):
         """bytes: value data."""
-        raise OSError("raised for testing purposes.")
+        raise self._exception
+
+    def get_data_as_integer(self):
+        """Retrieves the data as an integer."""
+        raise self._exception
+
+    def get_data_as_multi_string(self):
+        """Retrieves the data as a multi string."""
+        raise self._exception
+
+    def get_data_as_string(self):
+        """Retrieves the data as a string."""
+        raise self._exception
 
 
 class FakePyCREGFile:
@@ -1063,23 +1084,34 @@ class CREGWinRegistryValueTest(test_lib.BaseTestCase):
                 data_object = registry_value.GetDataAsObject()
                 self.assertEqual(data_object, 163214)
 
-                registry_value._pycreg_value = FakePyCREGValue(value_type="REG_SZ")
-                with self.assertRaises(errors.WinRegistryValueError):
-                    registry_value.GetDataAsObject()
-
                 registry_value._pycreg_value = FakePyCREGValue(
-                    value_type="REG_DWORD_LE"
+                    value_type=definitions.REG_SZ
                 )
                 with self.assertRaises(errors.WinRegistryValueError):
                     registry_value.GetDataAsObject()
 
                 registry_value._pycreg_value = FakePyCREGValue(
-                    value_type="REG_MULTI_SZ"
+                    value_type=definitions.REG_DWORD_LE
                 )
                 with self.assertRaises(errors.WinRegistryValueError):
                     registry_value.GetDataAsObject()
 
-                registry_value._pycreg_value = FakePyCREGValue(name=None)
+                registry_value._pycreg_value = FakePyCREGValue(
+                    exception=OverflowError("overflow for testing"),
+                    value_type=definitions.REG_QWORD,
+                )
+                with self.assertRaises(errors.WinRegistryValueError):
+                    registry_value.GetDataAsObject()
+
+                registry_value._pycreg_value = FakePyCREGValue(
+                    value_type=definitions.REG_MULTI_SZ
+                )
+                with self.assertRaises(errors.WinRegistryValueError):
+                    registry_value.GetDataAsObject()
+
+                registry_value._pycreg_value = FakePyCREGValue(
+                    name=None, value_type=definitions.REG_BINARY
+                )
                 with self.assertRaises(errors.WinRegistryValueError):
                     registry_value.GetDataAsObject()
 

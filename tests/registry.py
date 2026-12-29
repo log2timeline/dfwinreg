@@ -5,6 +5,7 @@ import os
 import unittest
 import weakref
 
+from dfwinreg import creg
 from dfwinreg import definitions
 from dfwinreg import fake
 from dfwinreg import interface
@@ -262,7 +263,19 @@ class RegistryTest(test_lib.BaseTestCase):
         self.assertIsNone(key_path_prefix)
         self.assertIsNone(registry_file)
 
-    # TODO: add tests for _GetCachedUserFileByPath
+    def testGetCachedUserFileByPath(self):
+        """Tests the _GetCachedUserFileByPath function."""
+        win_registry = registry.WinRegistry()
+        profile_path = "C:\\Users\\Test\\NTUSER.DAT"
+
+        self.assertIsNone(win_registry._GetCachedUserFileByPath(profile_path.upper()))
+
+        registry_file = CountingWinRegistryFile()
+        win_registry.MapUserFile(profile_path, registry_file)
+
+        self.assertIs(
+            win_registry._GetCachedUserFileByPath(profile_path.upper()), registry_file
+        )
 
     def testGetUserFileByPath(self):
         """Tests the _GetUserFileByPath function."""
@@ -615,6 +628,50 @@ class RegistryTest(test_lib.BaseTestCase):
         )
         profile_list_key.AddSubkey("S-1-5-22", missing_profile_key)
 
+        # Profile with invalid (non-string) ProfileImagePath value.
+        int_profile_key = fake.FakeWinRegistryKey("S-1-5-24")
+        int_profile_key.AddValue(
+            fake.FakeWinRegistryValue(
+                "ProfileImagePath",
+                data=b"\x01\x00\x00\x00",
+                data_type=definitions.REG_DWORD,
+            )
+        )
+        profile_list_key.AddSubkey("S-1-5-24", int_profile_key)
+
+        # Profile with corrupt ProfileImagePath value that fails to decode.
+        corrupt_profile_key = fake.FakeWinRegistryKey("S-1-5-25")
+        corrupt_profile_key.AddValue(
+            fake.FakeWinRegistryValue(
+                "ProfileImagePath",
+                data=b"\xff",
+                data_type=definitions.REG_SZ,
+            )
+        )
+        profile_list_key.AddSubkey("S-1-5-25", corrupt_profile_key)
+
+        # Profile with ProfileImagePath ending in a trailing separator.
+        trailing_profile_key = fake.FakeWinRegistryKey("S-1-5-26")
+        trailing_profile_key.AddValue(
+            fake.FakeWinRegistryValue(
+                "ProfileImagePath",
+                data="C:\\systemprofile\\".encode("utf-16-le"),
+                data_type=definitions.REG_SZ,
+            )
+        )
+        profile_list_key.AddSubkey("S-1-5-26", trailing_profile_key)
+
+        # Profile with ProfileImagePath containing only separators.
+        separator_profile_key = fake.FakeWinRegistryKey("S-1-5-27")
+        separator_profile_key.AddValue(
+            fake.FakeWinRegistryValue(
+                "ProfileImagePath",
+                data="\\".encode("utf-16-le"),
+                data_type=definitions.REG_SZ,
+            )
+        )
+        profile_list_key.AddSubkey("S-1-5-27", separator_profile_key)
+
         class ProfileListWinRegistry(registry.WinRegistry):
             """Windows Registry that serves a fake ProfileList key."""
 
@@ -652,17 +709,41 @@ class RegistryTest(test_lib.BaseTestCase):
         self.assertIsNotNone(registry_key)
         self.assertEqual(registry_key.path, "HKEY_USERS\\.DEFAULT")
 
-        registry_key = win_registry._GetUsersVirtualKey("\\S-1-5-19")
-        self.assertIsNone(registry_key)
+        registry_key = win_registry._GetUsersVirtualKey("\\S-1-5-26")
+        self.assertIsNotNone(registry_key)
+        self.assertEqual(registry_key.path, "HKEY_USERS\\S-1-5-26")
 
-        registry_key = win_registry._GetUsersVirtualKey("\\S-1-5-20")
-        self.assertIsNone(registry_key)
+        for sid in (
+            "\\S-1-5-19",
+            "\\S-1-5-20",
+            "\\S-1-5-22",
+            "\\S-1-5-23",
+            "\\S-1-5-24",
+            "\\S-1-5-25",
+            "\\S-1-5-27",
+        ):
+            self.assertIsNone(win_registry._GetUsersVirtualKey(sid))
 
-        registry_key = win_registry._GetUsersVirtualKey("\\S-1-5-22")
-        self.assertIsNone(registry_key)
+    def testGetUsersVirtualKeyEmptyUserSkipsProfileList(self):
+        """Tests HKEY_USERS root lookup does not open SOFTWARE."""
+        probed_paths = []
 
-        registry_key = win_registry._GetUsersVirtualKey("\\S-1-5-23")
-        self.assertIsNone(registry_key)
+        class TrackingFileReader(interface.WinRegistryFileReader):
+            """File reader that records probed paths."""
+
+            def Open(self, path, ascii_codepage="cp1252"):
+                """Records the path and returns None."""
+                probed_paths.append(path)
+
+        win_registry = registry.WinRegistry(registry_file_reader=TrackingFileReader())
+        self.assertIsNone(win_registry.GetKeyByPath("HKEY_USERS"))
+        self.assertEqual(probed_paths, ["%SystemRoot%\\USER.DAT"])
+
+        # _GetVirtualKeyByPath must match on a segment boundary and handle
+        # bare root virtual key names without raising RuntimeError.
+        self.assertIsNone(win_registry._GetVirtualKeyByPath("HKEY_USERS_EXTRA\\Foo"))
+        self.assertIsNone(win_registry._GetVirtualKeyByPath("HKEY_USERS"))
+        self.assertIsNone(win_registry._GetVirtualKeyByPath("HKEY_CLASSES_ROOT"))
 
     def testGetFileByPath(self):
         """Tests the _GetFileByPath function."""
@@ -1090,7 +1171,60 @@ class RegistryTest(test_lib.BaseTestCase):
         )
         self.assertEqual(registry_file.get_key_count, number_of_mappings)
 
-    # TODO: add GetRegistryFileMapping on UsrClass file test.
+    def testGetRegistryFileMappingOnUsrClassDat(self):
+        """Tests the GetRegistryFileMapping function on a UsrClass.dat file."""
+        test_path = self._GetTestFilePath(["UsrClass.dat"])
+        self._SkipIfPathNotExists(test_path)
+
+        win_registry = registry.WinRegistry(
+            registry_file_reader=TestREGFWinRegistryFileReader()
+        )
+        registry_file = win_registry._OpenFile(test_path)
+
+        try:
+            key_path_prefix = win_registry.GetRegistryFileMapping(registry_file)
+            self.assertEqual(key_path_prefix, "HKEY_CURRENT_USER\\Software\\Classes")
+        finally:
+            registry_file.Close()
+
+        # A UsrClass.dat containing both Vista+ and XP/2003 unique key paths
+        # matches two mappings with the same prefix and must resolve cleanly.
+        dual_usrclass = fake.FakeWinRegistryFile()
+        dual_usrclass.AddKeyByPath(
+            "\\Local Settings\\Software\\Microsoft\\Windows",
+            fake.FakeWinRegistryKey("CurrentVersion"),
+        )
+        dual_usrclass.AddKeyByPath(
+            "\\Software\\Microsoft\\Windows",
+            fake.FakeWinRegistryKey("CurrentVersion"),
+        )
+        dual_usrclass.Open(None)
+
+        key_path_prefix = win_registry.GetRegistryFileMapping(dual_usrclass)
+        self.assertEqual(key_path_prefix, "HKEY_CURRENT_USER\\Software\\Classes")
+
+    def testGetRegistryFileMappingOnWin9xFiles(self):
+        """Tests GetRegistryFileMapping on SYSTEM.DAT and USER.DAT files."""
+        system_dat_path = self._GetTestFilePath(["SYSTEM.DAT"])
+        self._SkipIfPathNotExists(system_dat_path)
+
+        user_dat_path = self._GetTestFilePath(["USER.DAT"])
+        self._SkipIfPathNotExists(user_dat_path)
+
+        win_registry = registry.WinRegistry()
+
+        for file_path, expected_prefix in (
+            (system_dat_path, "HKEY_LOCAL_MACHINE"),
+            (user_dat_path, "HKEY_USERS"),
+        ):
+            registry_file = creg.CREGWinRegistryFile()
+            with open(file_path, "rb") as file_object:
+                registry_file.Open(file_object)
+                try:
+                    key_path_prefix = win_registry.GetRegistryFileMapping(registry_file)
+                    self.assertEqual(key_path_prefix, expected_prefix)
+                finally:
+                    registry_file.Close()
 
     def testGetRegistryFileMappingEdgeCases(self):
         """Tests GetRegistryFileMapping with empty and ambiguous mappings."""
@@ -1471,6 +1605,70 @@ class RegistryTest(test_lib.BaseTestCase):
             ["HKEY_CLASSES_ROOT\\.user", "HKEY_CLASSES_ROOT\\.txt"],
         )
 
+    def testGetRootKeyCachedAndInvalidatedByMapping(self):
+        """Tests GetRootKey caching, Win9x mapping, and invalidation on MapFile."""
+        system_dat_path = self._GetTestFilePath(["SYSTEM.DAT"])
+        self._SkipIfPathNotExists(system_dat_path)
+
+        # Calling GetRootKey twice while holding the reference returns the
+        # cached root key.
+        win_registry = registry.WinRegistry()
+        root_key = win_registry.GetRootKey()
+        self.assertIs(win_registry.GetRootKey(), root_key)
+
+        # Mapping SOFTWARE then UsrClass.dat invalidates the cached root key so
+        # GetRootKey() reflects the merged HKEY_CLASSES_ROOT.
+        software_file = self._CreateFakeSoftwareFile()
+        win_registry.MapFile("HKEY_LOCAL_MACHINE\\Software", software_file)
+
+        root_key_after_software = win_registry.GetRootKey()
+        self.assertIsNot(root_key_after_software, root_key)
+        classes_root = root_key_after_software.GetSubkeyByName("HKEY_CLASSES_ROOT")
+        self.assertEqual(
+            [subkey.name for subkey in classes_root.GetSubkeys()], [".txt"]
+        )
+
+        usrclass_file = fake.FakeWinRegistryFile()
+        usrclass_file.AddKeyByPath("\\", fake.FakeWinRegistryKey(".user"))
+        usrclass_file.Open(None)
+        win_registry.MapFile("HKEY_CURRENT_USER\\Software\\Classes", usrclass_file)
+
+        root_key_after_usrclass = win_registry.GetRootKey()
+        self.assertIsNot(root_key_after_usrclass, root_key_after_software)
+        classes_root = root_key_after_usrclass.GetSubkeyByName("HKEY_CLASSES_ROOT")
+        self.assertEqual(
+            [subkey.name for subkey in classes_root.GetSubkeys()], [".user", ".txt"]
+        )
+
+        # Mapping SYSTEM.DAT directly onto HKEY_LOCAL_MACHINE before GetRootKey
+        # populates HKEY_LOCAL_MACHINE directly without placeholder subkeys.
+        win_registry_before = registry.WinRegistry()
+        creg_file_before = creg.CREGWinRegistryFile()
+        with open(system_dat_path, "rb") as file_object:
+            creg_file_before.Open(file_object)
+            win_registry_before.MapFile("HKEY_LOCAL_MACHINE", creg_file_before)
+            hklm_key = win_registry_before.GetRootKey().GetSubkeyByName(
+                "HKEY_LOCAL_MACHINE"
+            )
+            self.assertIsInstance(hklm_key, creg.CREGWinRegistryKey)
+            win_registry_before.Close()
+
+        # Mapping SYSTEM.DAT after GetRootKey must replace unresolved
+        # placeholder subkeys under HKEY_LOCAL_MACHINE without KeyError.
+        win_registry_after = registry.WinRegistry()
+        hklm_virtual = win_registry_after.GetRootKey().GetSubkeyByName(
+            "HKEY_LOCAL_MACHINE"
+        )
+        creg_file_after = creg.CREGWinRegistryFile()
+        with open(system_dat_path, "rb") as file_object:
+            creg_file_after.Open(file_object)
+            win_registry_after.MapFile("HKEY_LOCAL_MACHINE", creg_file_after)
+            subkey_names = {subkey.name.upper() for subkey in hklm_virtual.GetSubkeys()}
+            self.assertIn("SOFTWARE", subkey_names)
+            self.assertIn("SYSTEM", subkey_names)
+            self.assertIn("CONFIG", subkey_names)
+            win_registry_after.Close()
+
     def testGetRootKeyDoesNotCreateReferenceCycle(self):
         """Tests that GetRootKey does not keep WinRegistry alive via a cycle."""
         win_registry = registry.WinRegistry()
@@ -1487,14 +1685,23 @@ class RegistryTest(test_lib.BaseTestCase):
         """Tests the Close function."""
         win_registry = registry.WinRegistry()
         counting_file = CountingWinRegistryFile()
+        user_file = CountingWinRegistryFile()
         win_registry._registry_files["HKEY_LOCAL_MACHINE\\SYSTEM"] = counting_file
+        win_registry._registry_files["HKEY_LOCAL_MACHINE\\EMPTY"] = None
+        win_registry._user_registry_files["C:\\USERS\\TEST\\NTUSER.DAT"] = user_file
 
+        mapped_version = win_registry._mapped_version
         win_registry.Close()
         self.assertEqual(counting_file.close_count, 1)
+        self.assertEqual(user_file.close_count, 1)
+        self.assertEqual(win_registry._registry_files, {})
+        self.assertEqual(win_registry._user_registry_files, {})
+        self.assertEqual(win_registry._mapped_version, mapped_version + 1)
 
         # Calling Close a second time does not re-close already closed files.
         win_registry.Close()
         self.assertEqual(counting_file.close_count, 1)
+        self.assertEqual(user_file.close_count, 1)
 
     def testOpenAndMapFileMissingFile(self):
         """Tests OpenAndMapFile when the file cannot be opened."""
@@ -1502,20 +1709,79 @@ class RegistryTest(test_lib.BaseTestCase):
         win_registry.OpenAndMapFile("missing.dat")
         self.assertEqual(win_registry._registry_files, {})
 
+    def testOpenAndMapFileClosesOnMappingError(self):
+        """Tests OpenAndMapFile closes the file if mapping resolution fails."""
+
+        class AmbiguousFile(fake.FakeWinRegistryFile):
+            """Fake file matching both SAM and Security that counts Close."""
+
+            def __init__(self):
+                """Initializes the ambiguous fake file."""
+                super().__init__()
+                self.close_count = 0
+                self.AddKeyByPath(
+                    "\\SAM\\Domains\\Account", fake.FakeWinRegistryKey("Users")
+                )
+                self.AddKeyByPath("\\Policy", fake.FakeWinRegistryKey("PolAdtEv"))
+
+            def Close(self):
+                """Closes the file and counts the call."""
+                self.close_count += 1
+                super().Close()
+
+        ambiguous_file = AmbiguousFile()
+
+        class AmbiguousFileReader(interface.WinRegistryFileReader):
+            """File reader returning the ambiguous file."""
+
+            def Open(self, path, ascii_codepage="cp1252"):
+                """Returns the ambiguous file."""
+                return ambiguous_file
+
+        win_registry = registry.WinRegistry(registry_file_reader=AmbiguousFileReader())
+        with self.assertRaises(RuntimeError):
+            win_registry.OpenAndMapFile("ambiguous.dat")
+
+        self.assertEqual(ambiguous_file.close_count, 1)
+        self.assertEqual(win_registry._registry_files, {})
+
+    def testAttachUserSoftwareClassesKeyWithoutRootKey(self):
+        """Tests _AttachUserSoftwareClassesKey when UsrClass has no root key."""
+        ntuser_test_path = self._GetTestFilePath(["NTUSER.DAT"])
+        self._SkipIfPathNotExists(ntuser_test_path)
+
+        ntuser_file = regf.REGFWinRegistryFile()
+        empty_usrclass = fake.FakeWinRegistryFile()
+        with open(ntuser_test_path, "rb") as file_object:
+            ntuser_file.Open(file_object)
+            try:
+                registry.WinRegistry._AttachUserSoftwareClassesKey(
+                    ntuser_file, empty_usrclass
+                )
+                self.assertFalse(ntuser_file._emulate_virtual_keys)
+            finally:
+                ntuser_file.Close()
+
     def testMapFile(self):
         """Tests the MapFile function."""
         test_path = self._GetTestFilePath(["SYSTEM"])
         self._SkipIfPathNotExists(test_path)
 
-        win_registry = registry.WinRegistry(
-            registry_file_reader=TestREGFWinRegistryFileReader()
-        )
+        file_reader = TestREGFWinRegistryFileReader()
+        win_registry = registry.WinRegistry(registry_file_reader=file_reader)
 
         registry_file = win_registry._OpenFile(test_path)
 
         win_registry = registry.WinRegistry()
         key_path_prefix = win_registry.GetRegistryFileMapping(registry_file)
         win_registry.MapFile(key_path_prefix, registry_file)
+
+        # Remapping the same SYSTEM file must succeed without ValueError.
+        win_registry.MapFile(key_path_prefix, registry_file)
+        self.assertIsNotNone(
+            win_registry.GetKeyByPath("HKEY_LOCAL_MACHINE\\System\\CurrentControlSet")
+        )
+        win_registry.Close()
 
         # Remapping a prefix closes the previously mapped file.
         first_file = CountingWinRegistryFile()
@@ -1562,6 +1828,20 @@ class RegistryTest(test_lib.BaseTestCase):
                 self.assertIsNotNone(classes_key)
                 self.assertEqual(classes_key.name, "Classes")
 
+                # GetSubkeyByPath from NTUSER.DAT's root must also traverse
+                # into the attached virtual \\Software\\Classes key.
+                ntuser_root = ntuser_file.GetRootKey()
+                via_subkey_path = ntuser_root.GetSubkeyByPath("Software\\Classes")
+                self.assertIsNotNone(via_subkey_path)
+                self.assertEqual(
+                    via_subkey_path.path, "HKEY_CURRENT_USER\\Software\\Classes"
+                )
+                divx_key = ntuser_root.GetSubkeyByPath("Software\\Classes\\.divx")
+                self.assertIsNotNone(divx_key)
+                self.assertEqual(
+                    divx_key.path, "HKEY_CURRENT_USER\\Software\\Classes\\.divx"
+                )
+
                 # Searching from the Registry root must traverse \\Software\\Classes.
                 searcher = registry_searcher.WinRegistrySearcher(win_registry)
                 find_spec = registry_searcher.FindSpec(
@@ -1588,15 +1868,15 @@ class RegistryTest(test_lib.BaseTestCase):
         test_path = self._GetTestFilePath(["NTUSER.DAT"])
         self._SkipIfPathNotExists(test_path)
 
-        win_registry = registry.WinRegistry(
-            registry_file_reader=TestREGFWinRegistryFileReader()
-        )
+        file_reader = TestREGFWinRegistryFileReader()
+        win_registry = registry.WinRegistry(registry_file_reader=file_reader)
 
         registry_file = win_registry._OpenFile(test_path)
 
         win_registry = registry.WinRegistry()
         profile_path = "%SystemRoot%\\System32\\config\\systemprofile"
         win_registry.MapUserFile(profile_path, registry_file)
+        win_registry.Close()
 
         # Remapping a user profile path closes the previously mapped file.
         first_file = CountingWinRegistryFile()
@@ -1607,7 +1887,16 @@ class RegistryTest(test_lib.BaseTestCase):
         self.assertEqual(first_file.close_count, 1)
         self.assertEqual(second_file.close_count, 0)
 
-    # TODO: add tests for SplitKeyPath
+    def testSplitKeyPath(self):
+        """Tests the SplitKeyPath function."""
+        win_registry = registry.WinRegistry()
+
+        path_segments = win_registry.SplitKeyPath(
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001"
+        )
+        self.assertEqual(
+            path_segments, ["HKEY_LOCAL_MACHINE", "System", "ControlSet001"]
+        )
 
 
 if __name__ == "__main__":
