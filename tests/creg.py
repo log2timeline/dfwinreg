@@ -267,6 +267,7 @@ class CREGWinRegistryKeyTest(test_lib.BaseTestCase):
                 self.assertEqual(registry_key.number_of_subkeys, 1)
                 self.assertEqual(registry_key.number_of_values, 0)
                 self.assertEqual(registry_key.offset, 27948)
+                self.assertIsInstance(registry_key.is_corrupted, bool)
 
                 self.assertIsNotNone(registry_key.last_written_time)
 
@@ -1048,6 +1049,7 @@ class CREGWinRegistryValueTest(test_lib.BaseTestCase):
                 self.assertEqual(registry_value.GetDataAsObject(), 163214)
                 self.assertEqual(registry_value.name, value_name)
                 self.assertEqual(registry_value.offset, 90258)
+                self.assertIsInstance(registry_value.is_corrupted, bool)
                 self.assertEqual(registry_value.data, expected_data)
 
                 registry_key = registry_file.GetKeyByPath(

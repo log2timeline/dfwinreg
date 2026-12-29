@@ -772,11 +772,33 @@ class MergedWinRegistryKeyTest(test_lib.BaseTestCase):
 
         return virtual.MergedWinRegistryKey(primary_key, fallback_key)
 
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        corrupted_key = TestCorruptedWinRegistryKey("Classes")
+        registry_key = fake.FakeWinRegistryKey("Classes")
+
+        merged_key = virtual.MergedWinRegistryKey(corrupted_key, registry_key)
+        self.assertTrue(merged_key.is_corrupted)
+
+        merged_key = virtual.MergedWinRegistryKey(registry_key, corrupted_key)
+        self.assertTrue(merged_key.is_corrupted)
+
+        merged_key = virtual.MergedWinRegistryKey(registry_key, registry_key)
+        self.assertFalse(merged_key.is_corrupted)
+
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "HKEY_CLASSES_ROOT",
+            registry_key=virtual.MergedWinRegistryKey(registry_key, corrupted_key),
+            relative_key_path="HKEY_CLASSES_ROOT",
+        )
+        self.assertTrue(virtual_key.is_corrupted)
+
     def testProperties(self):
         """Tests the properties of a merged key."""
         merged_key = self._CreateMergedKey()
 
         self.assertIsNone(merged_key.class_name)
+        self.assertFalse(merged_key.is_corrupted)
         self.assertIsNotNone(merged_key.last_written_time)
         self.assertEqual(merged_key.name, "Classes")
         self.assertEqual(merged_key.offset, 100)

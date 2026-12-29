@@ -722,6 +722,7 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
                 self.assertEqual(registry_key.number_of_values, 0)
                 self.assertEqual(registry_key.offset, 4372)
                 self.assertEqual(registry_key.path, key_path)
+                self.assertIsInstance(registry_key.is_corrupted, bool)
 
                 self.assertIsNotNone(registry_key.last_written_time)
                 timestamp = registry_key.last_written_time.timestamp
@@ -1251,6 +1252,7 @@ class REGFWinRegistryValueTest(test_lib.BaseTestCase):
                 self.assertEqual(registry_value.GetDataAsObject(), 65535)
                 self.assertEqual(registry_value.name, value_name)
                 self.assertEqual(registry_value.offset, 105212)
+                self.assertIsInstance(registry_value.is_corrupted, bool)
                 self.assertEqual(registry_value.data, expected_data)
 
                 registry_key = registry_file.GetKeyByPath(

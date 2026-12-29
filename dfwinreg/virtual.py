@@ -46,6 +46,11 @@ class MergedWinRegistryKey(interface.WinRegistryKey):
         return self._primary_key.class_name
 
     @property
+    def is_corrupted(self):
+        """bool: True if either of the Windows Registry keys is corrupted."""
+        return self._primary_key.is_corrupted or self._fallback_key.is_corrupted
+
+    @property
     def last_written_time(self):
         """dfdatetime.DateTimeValues: last written time or None."""
         return self._primary_key.last_written_time
