@@ -613,6 +613,51 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
             ],
         )
 
+    def testAddRegistrySubkeysCollision(self):
+        """Tests _AddRegistrySubkeys replaces placeholders and keeps explicit keys."""
+        resolved_key = fake.FakeWinRegistryKey("Root")
+        resolved_key.AddSubkey(
+            "Placeholder",
+            fake.FakeWinRegistryKey(
+                "Placeholder", values=[fake.FakeWinRegistryValue("FromHive")]
+            ),
+        )
+        resolved_key.AddSubkey(
+            "Explicit",
+            fake.FakeWinRegistryKey(
+                "Explicit", values=[fake.FakeWinRegistryValue("FromHive")]
+            ),
+        )
+        resolved_key.AddSubkey("OnlyHive", fake.FakeWinRegistryKey("OnlyHive"))
+
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "Root", relative_key_path="HKEY_LOCAL_MACHINE"
+        )
+        placeholder = virtual.VirtualWinRegistryKey("Placeholder")
+        explicit = virtual.VirtualWinRegistryKey("Explicit")
+        explicit.AddSubkey("Child", virtual.VirtualWinRegistryKey("Child"))
+
+        virtual_key.AddSubkey("Placeholder", placeholder)
+        virtual_key.AddSubkey("Explicit", explicit)
+
+        virtual_key._registry_key = resolved_key
+        virtual_key._registry_subkeys_pending = True
+
+        subkeys = list(virtual_key.GetSubkeys())
+        self.assertEqual(
+            [subkey.name for subkey in subkeys],
+            ["Placeholder", "Explicit", "OnlyHive"],
+        )
+        # Unresolved placeholder was replaced by the resolved subkey.
+        self.assertIsNotNone(
+            virtual_key.GetSubkeyByName("Placeholder").GetValueByName("FromHive")
+        )
+        # Explicitly populated subkey was preserved.
+        self.assertIs(virtual_key.GetSubkeyByName("Explicit"), explicit)
+        self.assertIsNotNone(
+            virtual_key.GetSubkeyByName("Explicit").GetSubkeyByName("Child")
+        )
+
     def testUnresolvedKeyIsNotResolvedAgain(self):
         """Tests that an unresolvable key is looked up once per mapping."""
         win_registry = CountingWinRegistry()
@@ -713,8 +758,52 @@ class MergedWinRegistryKeyTest(test_lib.BaseTestCase):
         self.assertIsNotNone(merged_key.last_written_time)
         self.assertEqual(merged_key.name, "Classes")
         self.assertEqual(merged_key.offset, 100)
+        self.assertEqual(merged_key.path, "\\")
         self.assertEqual(merged_key.number_of_subkeys, 3)
         self.assertEqual(merged_key.number_of_values, 4)
+
+        # Path defaults to primary key path, or uses explicit prefix/relative path.
+        prefixed_primary = fake.FakeWinRegistryKey(
+            "Classes",
+            key_path_prefix="HKEY_CURRENT_USER\\Software",
+            relative_key_path="Classes",
+        )
+        prefixed_primary.AddSubkey("Shared", fake.FakeWinRegistryKey("Shared"))
+        prefixed_fallback = fake.FakeWinRegistryKey(
+            "Classes",
+            key_path_prefix="HKEY_LOCAL_MACHINE\\Software",
+            relative_key_path="Classes",
+        )
+        prefixed_fallback.AddSubkey("Shared", fake.FakeWinRegistryKey("Shared"))
+
+        default_merged = virtual.MergedWinRegistryKey(
+            prefixed_primary, prefixed_fallback
+        )
+        self.assertEqual(default_merged.path, "HKEY_CURRENT_USER\\Software\\Classes")
+        self.assertEqual(
+            default_merged.GetSubkeyByName("Shared").path,
+            "HKEY_CURRENT_USER\\Software\\Classes\\Shared",
+        )
+
+        explicit_merged = virtual.MergedWinRegistryKey(
+            prefixed_primary,
+            prefixed_fallback,
+            key_path_prefix="HKEY_CLASSES_ROOT",
+            relative_key_path="",
+        )
+        self.assertEqual(explicit_merged.path, "HKEY_CLASSES_ROOT")
+        self.assertEqual(
+            explicit_merged.GetSubkeyByName("Shared").path,
+            "HKEY_CLASSES_ROOT\\Shared",
+        )
+        self.assertEqual(
+            explicit_merged.GetSubkeyByIndex(0).path,
+            "HKEY_CLASSES_ROOT\\Shared",
+        )
+        self.assertEqual(
+            [subkey.path for subkey in explicit_merged.GetSubkeys()],
+            ["HKEY_CLASSES_ROOT\\Shared"],
+        )
 
         # Fast paths when one side has no subkeys or values.
         empty_key = fake.FakeWinRegistryKey("Empty")

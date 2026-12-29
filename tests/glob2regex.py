@@ -27,6 +27,9 @@ class Glob2RegexTest(test_lib.BaseTestCase):
         "[.^$*+?{}\\|()]",
         "[\\]]",
         "[]]",
+        "**",
+        "**a",
+        "a**b",
     ]
 
     def _Glob2Regex(self, glob_pattern):

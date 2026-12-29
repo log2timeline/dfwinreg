@@ -206,14 +206,9 @@ class FindSpec:
           list[re.Pattern]: compiled regular expressions, where None indicates an
               invalid regular expression.
         """
-        compiled_segments = []
-        for segment_name in self._key_path_segments:
-            if isinstance(segment_name, str):
-                segment_name = self._CompileRegex(segment_name)
-
-            compiled_segments.append(segment_name)
-
-        return compiled_segments
+        return [
+            self._CompileRegex(segment_name) for segment_name in self._key_path_segments
+        ]
 
     @classmethod
     def _CompileRegex(cls, pattern):
@@ -256,7 +251,7 @@ class FindSpec:
                 "\\"
             )
         if not key_path:
-            key_path = registry_key.path
+            key_path = registry_key.path.rstrip("\\")
 
         return key_path.rsplit("\\", maxsplit=1)[-1]
 
