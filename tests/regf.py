@@ -501,9 +501,11 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
 
                 # Nested virtual keys must be reachable both directly and via
                 # traversal, regardless of registration order.
-                cs1_key = registry_file._regf_file.get_key_by_path("\\ControlSet001")
+                control_set1_key = registry_file._regf_file.get_key_by_path(
+                    "\\ControlSet001"
+                )
                 select_pyregf = registry_file._regf_file.get_key_by_path("\\Select")
-                registry_file.AddVirtualKey("\\VirtualA", cs1_key)
+                registry_file.AddVirtualKey("\\VirtualA", control_set1_key)
                 registry_file.AddVirtualKey("\\VirtualA\\VirtualB", select_pyregf)
 
                 virtual_a = registry_file.GetKeyByPath("\\VirtualA")
