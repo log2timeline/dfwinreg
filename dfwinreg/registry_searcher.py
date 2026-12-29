@@ -512,13 +512,15 @@ class WinRegistrySearcher:
         self._found_registry_key = None
         self._win_registry = win_registry
 
-    def _FindInKey(self, registry_key, find_specs, segment_index):
+    def _FindInKey(self, registry_key, find_specs, segment_index, mapped_version=None):
         """Searches for matching keys within the Windows Registry key.
 
         Args:
           registry_key (WinRegistryKey): Windows Registry key.
           find_specs (list[FindSpec]): find specifications.
           segment_index (int): index of the key path segment to compare.
+          mapped_version (Optional[int]): version of the mappings of the Windows
+              Registry at the start of the search.
 
         Yields:
           str: key path of a matching Windows Registry key.
@@ -531,7 +533,7 @@ class WinRegistrySearcher:
                 # Note that virtual keys are not kept since these are not necessarily
                 # backed by a Windows Registry file.
                 if not isinstance(matching_key, virtual.VirtualWinRegistryKey):
-                    self._found_mapped_version = self._GetMappedVersion()
+                    self._found_mapped_version = mapped_version
                     self._found_registry_key = matching_key
 
                 try:
@@ -653,8 +655,15 @@ class WinRegistrySearcher:
             find_specs = [FindSpec()]
 
         root_registry_key = self._win_registry.GetRootKey()
+
+        # Note that the version is determined once, after GetRootKey has mapped the
+        # Windows Registry files, since a search that is continued after the mappings
+        # have changed can yield keys of a file that is no longer mapped.
+        mapped_version = self._GetMappedVersion()
         for sub_registry_key in root_registry_key.GetSubkeys():
-            yield from self._FindInKey(sub_registry_key, find_specs, 0)
+            yield from self._FindInKey(
+                sub_registry_key, find_specs, 0, mapped_version=mapped_version
+            )
 
     def FindValues(self, find_specs=None):
         """Searches for matching values within the Windows Registry.
@@ -680,7 +689,7 @@ class WinRegistrySearcher:
 
         Note that a key path that was just yielded by Find is not looked up again,
         since a lookup by path scans the subkeys of every parent key, unless the
-        mappings of the Windows Registry have changed.
+        mappings of the Windows Registry have changed since the start of the search.
 
         Args:
           key_path (str): key path.

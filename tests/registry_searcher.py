@@ -1379,6 +1379,57 @@ class WinRegistrySearcherTest(test_lib.BaseTestCase):
 
         generator.close()
 
+    def testGetKeyByPathOfFoundKeyWithContinuedSearch(self):
+        """Tests the GetKeyByPath function on a search continued with new mappings."""
+        registry_files = []
+        for _ in range(2):
+            registry_file = fake.FakeWinRegistryFile()
+            for name in ("Key1", "Key2", "Key3", "Key4"):
+                registry_file.AddKeyByPath("\\", fake.FakeWinRegistryKey(name))
+            registry_files.append(registry_file)
+
+        win_registry = _CountingWinRegistry()
+        win_registry.MapFile("HKEY_LOCAL_MACHINE\\System", registry_files[0])
+
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+        find_spec = registry_searcher.FindSpec(
+            key_path_glob="HKEY_LOCAL_MACHINE\\System\\*"
+        )
+        generator = searcher.Find(find_specs=[find_spec])
+        key_path = next(generator)
+
+        win_registry.key_paths = []
+        old_registry_key = searcher.GetKeyByPath(key_path)
+        self.assertEqual(win_registry.key_paths, [])
+
+        # Test continuing the search after another file was mapped.
+        win_registry.MapFile("HKEY_LOCAL_MACHINE\\System", registry_files[1])
+
+        key_path = next(generator)
+
+        win_registry.key_paths = []
+        registry_key = searcher.GetKeyByPath(key_path)
+        self.assertEqual(win_registry.key_paths, [key_path])
+        self.assertIs(registry_key, registry_files[1].GetKeyByPath("\\Key2"))
+
+        # Test that a new search uses the file that is mapped.
+        new_generator = searcher.Find(find_specs=[find_spec])
+        key_path = next(new_generator)
+
+        win_registry.key_paths = []
+        registry_key = searcher.GetKeyByPath(key_path)
+        self.assertEqual(win_registry.key_paths, [])
+        self.assertIsNot(registry_key, old_registry_key)
+        self.assertIs(registry_key, registry_files[1].GetKeyByPath("\\Key1"))
+
+        # Test continuing the search after the Windows Registry was closed.
+        win_registry.Close()
+
+        for paused_generator in (generator, new_generator):
+            key_path = next(paused_generator)
+            self.assertIsNone(searcher.GetKeyByPath(key_path))
+            paused_generator.close()
+
     def testSplitKeyPath(self):
         """Tests the SplitKeyPath function."""
         test_path = self._GetTestFilePath(["SYSTEM"])

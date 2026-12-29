@@ -769,6 +769,8 @@ class WinRegistry:
         previous_registry_file = self._registry_files.get(key_path_prefix_upper)
         if previous_registry_file and previous_registry_file is not registry_file:
             previous_registry_file.Close()
+            # The root key can have subkeys of the previous file.
+            self._root_key = None
 
         self._mapped_version += 1
         self._registry_files[key_path_prefix_upper] = registry_file
