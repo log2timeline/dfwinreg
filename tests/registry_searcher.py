@@ -67,8 +67,39 @@ class FindSpecTest(test_lib.BaseTestCase):
         )
         self.assertIsNotNone(find_spec)
 
+        find_spec = registry_searcher.FindSpec(
+            key_path="HKEY_CURRENT_USER\\Software\\Microsoft", value_name_glob="Test*"
+        )
+        self.assertIsNotNone(find_spec)
+
+        find_spec = registry_searcher.FindSpec(
+            key_path="HKEY_CURRENT_USER\\Software\\Microsoft",
+            value_name_regex="Test.*",
+        )
+        self.assertIsNotNone(find_spec)
+
         with self.assertRaises(TypeError):
             registry_searcher.FindSpec(value_name=0)
+
+        with self.assertRaises(TypeError):
+            registry_searcher.FindSpec(value_name_glob=0)
+
+        with self.assertRaises(TypeError):
+            registry_searcher.FindSpec(value_name_regex=0)
+
+        with self.assertRaises(ValueError):
+            registry_searcher.FindSpec(value_name="Test", value_name_glob="Test*")
+
+        with self.assertRaises(ValueError):
+            registry_searcher.FindSpec(value_name="Test", value_name_regex="Test.*")
+
+        with self.assertRaises(ValueError):
+            registry_searcher.FindSpec(
+                value_name_glob="Test*", value_name_regex="Test.*"
+            )
+
+        with self.assertRaises(ValueError):
+            registry_searcher.FindSpec(value_name_glob="")
 
         with self.assertRaises(ValueError):
             registry_searcher.FindSpec(
@@ -380,7 +411,10 @@ class FindSpecTest(test_lib.BaseTestCase):
             "Microsoft",
             key_path_prefix="HKEY_CURRENT_USER\\Software",
             relative_key_path="Microsoft",
-            values=[fake.FakeWinRegistryValue("Test")],
+            values=[
+                fake.FakeWinRegistryValue("Test"),
+                fake.FakeWinRegistryValue("C:\\Windows\\notepad.exe"),
+            ],
         )
 
         find_spec = registry_searcher.FindSpec()
@@ -402,6 +436,103 @@ class FindSpecTest(test_lib.BaseTestCase):
 
         result = find_spec.CompareValueName(registry_key)
         self.assertFalse(result)
+
+        # Test with value_name_glob.
+        find_spec = registry_searcher.FindSpec(value_name_glob="t*t")
+        self.assertTrue(find_spec.CompareValueName(registry_key))
+
+        find_spec = registry_searcher.FindSpec(value_name_glob="C:\\Windows\\*.exe")
+        self.assertTrue(find_spec.CompareValueName(registry_key))
+
+        find_spec = registry_searcher.FindSpec(value_name_glob="Bogus*")
+        self.assertFalse(find_spec.CompareValueName(registry_key))
+
+        # Test with value_name_regex.
+        find_spec = registry_searcher.FindSpec(value_name_regex="t.st")
+        self.assertTrue(find_spec.CompareValueName(registry_key))
+
+        find_spec = registry_searcher.FindSpec(value_name_regex="bogus.*")
+        self.assertFalse(find_spec.CompareValueName(registry_key))
+
+        # Invalid regular expression must return False.
+        find_spec = registry_searcher.FindSpec(value_name_regex="te(st")
+        self.assertFalse(find_spec.CompareValueName(registry_key))
+
+        # Key with no values.
+        empty_key = fake.FakeWinRegistryKey("Empty")
+        self.assertTrue(registry_searcher.FindSpec().CompareValueName(empty_key))
+        self.assertFalse(
+            registry_searcher.FindSpec(value_name_glob="*").CompareValueName(empty_key)
+        )
+
+        # Default (nameless) value with name None.
+        default_key = fake.FakeWinRegistryKey(
+            "Default", values=[fake.FakeWinRegistryValue(None)]
+        )
+        self.assertTrue(
+            registry_searcher.FindSpec(value_name="").CompareValueName(default_key)
+        )
+        self.assertTrue(
+            registry_searcher.FindSpec(value_name_regex="").CompareValueName(
+                default_key
+            )
+        )
+        self.assertTrue(
+            registry_searcher.FindSpec(value_name_glob="*").CompareValueName(
+                default_key
+            )
+        )
+
+    def testGetMatchingValueNames(self):
+        """Tests the GetMatchingValueNames function."""
+        registry_key = fake.FakeWinRegistryKey(
+            "Microsoft",
+            values=[
+                fake.FakeWinRegistryValue(None),
+                fake.FakeWinRegistryValue("Alpha"),
+                fake.FakeWinRegistryValue("AppPath"),
+                fake.FakeWinRegistryValue("Beta"),
+            ],
+        )
+
+        # No value filter yields all values, normalizing None to empty string.
+        find_spec = registry_searcher.FindSpec()
+        self.assertEqual(
+            list(find_spec.GetMatchingValueNames(registry_key)),
+            ["", "Alpha", "AppPath", "Beta"],
+        )
+
+        empty_key = fake.FakeWinRegistryKey("Empty")
+        self.assertEqual(list(find_spec.GetMatchingValueNames(empty_key)), [])
+
+        # Exact value name (case-insensitive) yields the stored value name.
+        find_spec = registry_searcher.FindSpec(value_name="alpha")
+        self.assertEqual(list(find_spec.GetMatchingValueNames(registry_key)), ["Alpha"])
+
+        find_spec = registry_searcher.FindSpec(value_name="")
+        self.assertEqual(list(find_spec.GetMatchingValueNames(registry_key)), [""])
+
+        find_spec = registry_searcher.FindSpec(value_name="Bogus")
+        self.assertEqual(list(find_spec.GetMatchingValueNames(registry_key)), [])
+
+        # Glob pattern yields all matching values.
+        find_spec = registry_searcher.FindSpec(value_name_glob="a*")
+        self.assertEqual(
+            list(find_spec.GetMatchingValueNames(registry_key)), ["Alpha", "AppPath"]
+        )
+
+        # Regular expression yields all matching values.
+        find_spec = registry_searcher.FindSpec(value_name_regex="(alpha|beta)")
+        self.assertEqual(
+            list(find_spec.GetMatchingValueNames(registry_key)), ["Alpha", "Beta"]
+        )
+
+        find_spec = registry_searcher.FindSpec(value_name_regex="")
+        self.assertEqual(list(find_spec.GetMatchingValueNames(registry_key)), [""])
+
+        # Invalid regular expression yields nothing.
+        find_spec = registry_searcher.FindSpec(value_name_regex="a(lpha")
+        self.assertEqual(list(find_spec.GetMatchingValueNames(registry_key)), [])
 
     def testHasKeyPath(self):
         """Tests the HasKeyPath function."""
@@ -947,6 +1078,25 @@ class WinRegistrySearcherTest(test_lib.BaseTestCase):
         key_paths = list(searcher.Find(find_specs=[find_spec]))
         self.assertEqual(key_paths, expected_key_paths)
 
+        # Test with key path and value name glob.
+        find_spec = registry_searcher.FindSpec(
+            key_path_glob="HKEY_LOCAL_MACHINE\\System\\*", value_name_glob="Last*Good"
+        )
+
+        expected_key_paths = ["HKEY_LOCAL_MACHINE\\System\\Select"]
+        key_paths = list(searcher.Find(find_specs=[find_spec]))
+        self.assertEqual(key_paths, expected_key_paths)
+
+        # Test with key path and value name regular expression.
+        find_spec = registry_searcher.FindSpec(
+            key_path_glob="HKEY_LOCAL_MACHINE\\System\\*",
+            value_name_regex="LastKnown.*",
+        )
+
+        expected_key_paths = ["HKEY_LOCAL_MACHINE\\System\\Select"]
+        key_paths = list(searcher.Find(find_specs=[find_spec]))
+        self.assertEqual(key_paths, expected_key_paths)
+
         # Test without find specifications.
         win_registry = registry.WinRegistry(
             registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
@@ -956,6 +1106,130 @@ class WinRegistrySearcherTest(test_lib.BaseTestCase):
         searcher = registry_searcher.WinRegistrySearcher(win_registry)
         key_paths = list(searcher.Find())
         self.assertEqual(len(key_paths), 31353)
+
+    def testFindValues(self):
+        """Tests the FindValues function."""
+        test_path = self._GetTestFilePath(["SYSTEM"])
+        self._SkipIfPathNotExists(test_path)
+
+        win_registry = registry.WinRegistry(
+            registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
+        )
+        win_registry.OpenAndMapFile(test_path)
+
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+
+        # Test with key path and exact value name (case-insensitive).
+        find_spec = registry_searcher.FindSpec(
+            key_path="HKEY_LOCAL_MACHINE\\System\\Select", value_name="current"
+        )
+        self.assertEqual(
+            list(searcher.FindValues(find_specs=[find_spec])),
+            [("HKEY_LOCAL_MACHINE\\System\\Select", "Current")],
+        )
+
+        # Test with key path and value name glob.
+        find_spec = registry_searcher.FindSpec(
+            key_path="HKEY_LOCAL_MACHINE\\System\\Select", value_name_glob="*e*"
+        )
+        self.assertEqual(
+            sorted(searcher.FindValues(find_specs=[find_spec])),
+            [
+                ("HKEY_LOCAL_MACHINE\\System\\Select", "Current"),
+                ("HKEY_LOCAL_MACHINE\\System\\Select", "Default"),
+                ("HKEY_LOCAL_MACHINE\\System\\Select", "Failed"),
+            ],
+        )
+
+        # Test with key path and value name regular expression.
+        find_spec = registry_searcher.FindSpec(
+            key_path="HKEY_LOCAL_MACHINE\\System\\Select",
+            value_name_regex="(Current|LastKnownGood)",
+        )
+        self.assertEqual(
+            sorted(searcher.FindValues(find_specs=[find_spec])),
+            [
+                ("HKEY_LOCAL_MACHINE\\System\\Select", "Current"),
+                ("HKEY_LOCAL_MACHINE\\System\\Select", "LastKnownGood"),
+            ],
+        )
+
+        # Test with key path only (yields all values in the key).
+        find_spec = registry_searcher.FindSpec(
+            key_path="HKEY_LOCAL_MACHINE\\System\\Select"
+        )
+        self.assertEqual(
+            sorted(searcher.FindValues(find_specs=[find_spec])),
+            [
+                ("HKEY_LOCAL_MACHINE\\System\\Select", "Current"),
+                ("HKEY_LOCAL_MACHINE\\System\\Select", "Default"),
+                ("HKEY_LOCAL_MACHINE\\System\\Select", "Failed"),
+                ("HKEY_LOCAL_MACHINE\\System\\Select", "LastKnownGood"),
+            ],
+        )
+
+        # Test with value name glob only across the whole hive.
+        find_spec = registry_searcher.FindSpec(value_name_glob="LastKnown*")
+        self.assertEqual(
+            list(searcher.FindValues(find_specs=[find_spec])),
+            [("HKEY_LOCAL_MACHINE\\System\\Select", "LastKnownGood")],
+        )
+
+    def testFindValuesWithDefaultValue(self):
+        """Tests the FindValues function with a default (nameless) value."""
+        test_path = self._GetTestFilePath(["NTUSER.DAT"])
+        self._SkipIfPathNotExists(test_path)
+
+        win_registry = registry.WinRegistry(
+            registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
+        )
+        win_registry.OpenAndMapFile(test_path)
+
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+
+        key_path = "HKEY_CURRENT_USER\\AppEvents\\EventLabels\\.Default"
+        for find_spec in (
+            registry_searcher.FindSpec(key_path=key_path, value_name=""),
+            registry_searcher.FindSpec(key_path=key_path, value_name_regex=""),
+        ):
+            results = list(searcher.FindValues(find_specs=[find_spec]))
+            self.assertEqual(results, [(key_path, "")])
+
+            found_key_path, found_value_name = results[0]
+            registry_key = searcher.GetKeyByPath(found_key_path)
+            self.assertIsNotNone(registry_key.GetValueByName(found_value_name))
+
+    def testFindValuesReadsPathOnlyForMatchesAndSupportsNoSpecs(self):
+        """Tests FindValues builds paths lazily and supports find_specs=None."""
+        root_key = _CountingWinRegistryKey("")
+        hklm_key = _CountingWinRegistryKey("HKEY_LOCAL_MACHINE")
+        root_key.AddSubkey("HKEY_LOCAL_MACHINE", hklm_key)
+
+        key_with_values = _CountingWinRegistryKey(
+            "WithValues",
+            values=[
+                fake.FakeWinRegistryValue("First"),
+                fake.FakeWinRegistryValue("Second"),
+            ],
+        )
+        hklm_key.AddSubkey("WithValues", key_with_values)
+
+        empty_key = _CountingWinRegistryKey("Empty")
+        hklm_key.AddSubkey("Empty", empty_key)
+
+        searcher = registry_searcher.WinRegistrySearcher(_TestWinRegistry(root_key))
+
+        # No find_specs yields all values and builds the key path only once.
+        _CountingWinRegistryKey.path_builds = 0
+        results = list(searcher.FindValues())
+        self.assertEqual(
+            results,
+            [
+                ("HKEY_LOCAL_MACHINE\\WithValues", "First"),
+                ("HKEY_LOCAL_MACHINE\\WithValues", "Second"),
+            ],
+        )
+        self.assertEqual(_CountingWinRegistryKey.path_builds, 1)
 
     def testGetKeyByPath(self):
         """Tests the GetKeyByPath function."""
