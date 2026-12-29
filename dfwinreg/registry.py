@@ -129,6 +129,8 @@ class WinRegistry:
         ]
     )
 
+    _CURRENT_USER_SOFTWARE_CLASSES_KEY_PATH = "HKEY_CURRENT_USER\\Software\\Classes"
+
     _LOCAL_MACHINE_SOFTWARE_CLASSES_KEY_PATH = "HKEY_LOCAL_MACHINE\\Software\\Classes"
 
     _LOCAL_MACHINE_SUB_KEYS = frozenset(["SAM", "Security", "Software", "System"])
@@ -261,10 +263,10 @@ class WinRegistry:
     def _GetClassesRootVirtualKey(self, key_path_suffix):
         """Virtual key callback to determine the classes root sub keys.
 
-        HKEY_CLASSES_ROOT is mapped directly onto
-        HKEY_LOCAL_MACHINE\\Software\\Classes. Note that on Windows
-        HKEY_CLASSES_ROOT is a merged view that also contains
-        HKEY_CURRENT_USER\\Software\\Classes, which is currently not supported.
+        HKEY_CLASSES_ROOT is a merged view of
+        HKEY_CURRENT_USER\\Software\\Classes and
+        HKEY_LOCAL_MACHINE\\Software\\Classes, where per-user keys and values
+        take precedence over per-machine ones.
 
         Args:
           key_path_suffix (str): classes root Windows Registry key path suffix with
@@ -281,30 +283,38 @@ class WinRegistry:
             raise RuntimeError(f"Unsupported key path suffix: {key_path_suffix:s}")
 
         relative_key_path = key_path_suffix[1:]
-        if not relative_key_path:
-            classes_key = self._GetKeyByPathFromFile(
-                self._LOCAL_MACHINE_SOFTWARE_CLASSES_KEY_PATH
-            )
-            if not classes_key:
-                return None
-
-            return virtual.VirtualWinRegistryKey(
-                "HKEY_CLASSES_ROOT",
-                registry_key=classes_key,
-                relative_key_path="HKEY_CLASSES_ROOT",
-            )
-
         # Note that not every Windows Registry file back-end rejects successive
         # key path separators.
-        if relative_key_path[0] == definitions.KEY_PATH_SEPARATOR:
+        if relative_key_path and relative_key_path[0] == definitions.KEY_PATH_SEPARATOR:
             return None
 
-        key_path = definitions.KEY_PATH_SEPARATOR.join(
-            [self._LOCAL_MACHINE_SOFTWARE_CLASSES_KEY_PATH, relative_key_path]
-        )
-        registry_key = self._GetKeyByPathFromFile(key_path)
+        if not relative_key_path:
+            user_key_path = self._CURRENT_USER_SOFTWARE_CLASSES_KEY_PATH
+            machine_key_path = self._LOCAL_MACHINE_SOFTWARE_CLASSES_KEY_PATH
+        else:
+            user_key_path = definitions.KEY_PATH_SEPARATOR.join(
+                [self._CURRENT_USER_SOFTWARE_CLASSES_KEY_PATH, relative_key_path]
+            )
+            machine_key_path = definitions.KEY_PATH_SEPARATOR.join(
+                [self._LOCAL_MACHINE_SOFTWARE_CLASSES_KEY_PATH, relative_key_path]
+            )
+
+        user_key = self._GetKeyByPathFromFile(user_key_path)
+        machine_key = self._GetKeyByPathFromFile(machine_key_path)
+        if user_key and machine_key:
+            registry_key = virtual.MergedWinRegistryKey(user_key, machine_key)
+        else:
+            registry_key = user_key or machine_key
+
         if not registry_key:
             return None
+
+        if not relative_key_path:
+            return virtual.VirtualWinRegistryKey(
+                "HKEY_CLASSES_ROOT",
+                registry_key=registry_key,
+                relative_key_path="HKEY_CLASSES_ROOT",
+            )
 
         return virtual.VirtualWinRegistryKey(
             registry_key.name,

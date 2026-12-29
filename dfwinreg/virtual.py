@@ -1,7 +1,262 @@
 """Virtual Windows Registry key implementation."""
 
+import itertools
+
 from dfwinreg import interface
 from dfwinreg import key_paths
+
+
+class MergedWinRegistryKey(interface.WinRegistryKey):
+    """Merged view of two Windows Registry keys.
+
+    Keys and values from the primary key take precedence over those from the fallback
+    key, such as HKEY_CURRENT_USER\\Software\\Classes over
+    HKEY_LOCAL_MACHINE\\Software\\Classes in HKEY_CLASSES_ROOT.
+    """
+
+    def __init__(
+        self,
+        primary_key,
+        fallback_key,
+        key_helper=None,
+        key_path_prefix="",
+        relative_key_path="",
+    ):
+        """Initializes a merged Windows Registry key.
+
+        Args:
+          primary_key (WinRegistryKey): primary Windows Registry key whose
+              subkeys, values and metadata take precedence.
+          fallback_key (WinRegistryKey): fallback Windows Registry key.
+          key_helper (Optional[WinRegistryKeyHelper]): Windows Registry key helper.
+          key_path_prefix (Optional[str]): Windows Registry key path prefix.
+          relative_key_path (Optional[str]): relative Windows Registry key path.
+        """
+        super().__init__(
+            key_helper=key_helper,
+            key_path_prefix=key_path_prefix,
+            relative_key_path=relative_key_path,
+        )
+        self._fallback_key = fallback_key
+        self._primary_key = primary_key
+
+    @property
+    def class_name(self):
+        """str: class name of the key or None if not available."""
+        return self._primary_key.class_name
+
+    @property
+    def last_written_time(self):
+        """dfdatetime.DateTimeValues: last written time or None."""
+        return self._primary_key.last_written_time
+
+    @property
+    def name(self):
+        """str: name of the key."""
+        return self._primary_key.name
+
+    @property
+    def number_of_subkeys(self):
+        """int: number of subkeys within the key."""
+        number_of_primary_subkeys = self._primary_key.number_of_subkeys
+        if not number_of_primary_subkeys:
+            return self._fallback_key.number_of_subkeys
+
+        if not self._fallback_key.number_of_subkeys:
+            return number_of_primary_subkeys
+
+        primary_subkey_names = {
+            subkey.name.upper() for subkey in self._primary_key.GetSubkeys()
+        }
+        fallback_only_count = sum(
+            1
+            for subkey in self._fallback_key.GetSubkeys()
+            if subkey.name.upper() not in primary_subkey_names
+        )
+        return number_of_primary_subkeys + fallback_only_count
+
+    @property
+    def number_of_values(self):
+        """int: number of values within the key."""
+        number_of_primary_values = self._primary_key.number_of_values
+        if not number_of_primary_values:
+            return self._fallback_key.number_of_values
+
+        if not self._fallback_key.number_of_values:
+            return number_of_primary_values
+
+        primary_value_names = {
+            (registry_value.name or "").upper()
+            for registry_value in self._primary_key.GetValues()
+        }
+        fallback_only_count = sum(
+            1
+            for registry_value in self._fallback_key.GetValues()
+            if (registry_value.name or "").upper() not in primary_value_names
+        )
+        return number_of_primary_values + fallback_only_count
+
+    @property
+    def offset(self):
+        """int: offset of the key within the Windows Registry file or None."""
+        return self._primary_key.offset
+
+    def GetSubkeyByIndex(self, index):
+        """Retrieves a subkey by index.
+
+        Args:
+          index (int): index of the subkey.
+
+        Returns:
+          WinRegistryKey: Windows Registry subkey.
+
+        Raises:
+          IndexError: if the index is out of bounds.
+        """
+        if index < 0:
+            raise IndexError("Index out of bounds.")
+
+        number_of_primary_subkeys = self._primary_key.number_of_subkeys
+        if not number_of_primary_subkeys:
+            return self._fallback_key.GetSubkeyByIndex(index)
+
+        if not self._fallback_key.number_of_subkeys:
+            return self._primary_key.GetSubkeyByIndex(index)
+
+        if index < number_of_primary_subkeys:
+            primary_subkey = self._primary_key.GetSubkeyByIndex(index)
+            fallback_subkey = self._fallback_key.GetSubkeyByName(primary_subkey.name)
+            if fallback_subkey is not None:
+                return MergedWinRegistryKey(primary_subkey, fallback_subkey)
+            return primary_subkey
+
+        fallback_offset = index - number_of_primary_subkeys
+        primary_subkey_names = {
+            subkey.name.upper() for subkey in self._primary_key.GetSubkeys()
+        }
+        fallback_only_subkeys = (
+            subkey
+            for subkey in self._fallback_key.GetSubkeys()
+            if subkey.name.upper() not in primary_subkey_names
+        )
+        subkey = next(
+            itertools.islice(
+                fallback_only_subkeys, fallback_offset, fallback_offset + 1
+            ),
+            None,
+        )
+        if subkey is None:
+            raise IndexError("Index out of bounds.")
+
+        return subkey
+
+    def GetSubkeyByName(self, name):
+        """Retrieves a subkey by name.
+
+        Args:
+          name (str): name of the subkey.
+
+        Returns:
+          WinRegistryKey: Windows Registry subkey or None if not found.
+        """
+        primary_subkey = self._primary_key.GetSubkeyByName(name)
+        fallback_subkey = self._fallback_key.GetSubkeyByName(name)
+        if primary_subkey and fallback_subkey:
+            return MergedWinRegistryKey(primary_subkey, fallback_subkey)
+
+        return primary_subkey or fallback_subkey
+
+    def GetSubkeyByPath(self, key_path):
+        """Retrieves a subkey by path.
+
+        Args:
+          key_path (str): path of the subkey.
+
+        Returns:
+          WinRegistryKey: Windows Registry subkey or None if not found.
+        """
+        subkey = self
+        for path_segment in key_paths.SplitKeyPath(key_path):
+            subkey = subkey.GetSubkeyByName(path_segment)
+            if not subkey:
+                break
+
+        return subkey
+
+    def GetSubkeys(self):
+        """Retrieves all subkeys within the key.
+
+        Yields:
+          WinRegistryKey: Windows Registry subkey.
+        """
+        if not self._primary_key.number_of_subkeys:
+            yield from self._fallback_key.GetSubkeys()
+            return
+
+        if not self._fallback_key.number_of_subkeys:
+            yield from self._primary_key.GetSubkeys()
+            return
+
+        primary_subkey_names = {
+            subkey.name.upper() for subkey in self._primary_key.GetSubkeys()
+        }
+        fallback_matches = {}
+        fallback_only_indexes = []
+        for index, fallback_subkey in enumerate(self._fallback_key.GetSubkeys()):
+            name_upper = fallback_subkey.name.upper()
+            if name_upper in primary_subkey_names:
+                fallback_matches.setdefault(name_upper, index)
+            else:
+                fallback_only_indexes.append(index)
+
+        for primary_subkey in self._primary_key.GetSubkeys():
+            fallback_index = fallback_matches.get(primary_subkey.name.upper())
+            if fallback_index is not None:
+                fallback_subkey = self._fallback_key.GetSubkeyByIndex(fallback_index)
+                yield MergedWinRegistryKey(primary_subkey, fallback_subkey)
+            else:
+                yield primary_subkey
+
+        for fallback_index in fallback_only_indexes:
+            yield self._fallback_key.GetSubkeyByIndex(fallback_index)
+
+    def GetValueByName(self, name):
+        """Retrieves a value by name.
+
+        Args:
+          name (str): name of the value or an empty string for the default value.
+
+        Returns:
+          WinRegistryValue: Windows Registry value or None if not found.
+        """
+        registry_value = self._primary_key.GetValueByName(name)
+        if registry_value is not None:
+            return registry_value
+
+        return self._fallback_key.GetValueByName(name)
+
+    def GetValues(self):
+        """Retrieves all values within the key.
+
+        Yields:
+          WinRegistryValue: Windows Registry value.
+        """
+        if not self._primary_key.number_of_values:
+            yield from self._fallback_key.GetValues()
+            return
+
+        if not self._fallback_key.number_of_values:
+            yield from self._primary_key.GetValues()
+            return
+
+        primary_value_names = set()
+        for registry_value in self._primary_key.GetValues():
+            primary_value_names.add((registry_value.name or "").upper())
+            yield registry_value
+
+        for registry_value in self._fallback_key.GetValues():
+            if (registry_value.name or "").upper() not in primary_value_names:
+                yield registry_value
 
 
 class VirtualWinRegistryKey(interface.WinRegistryKey):
