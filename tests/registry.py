@@ -928,14 +928,26 @@ class RegistryTest(test_lib.BaseTestCase):
         self.assertIsNotNone(registry_key)
         self.assertEqual(registry_key.name, "HKEY_CLASSES_ROOT")
         self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT")
-        self.assertEqual(registry_key.number_of_subkeys, 3329)
+        self.assertEqual(registry_key.number_of_subkeys, 3434)
 
+        # Machine-only key from SOFTWARE.
         registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.txt")
         self.assertIsNotNone(registry_key)
         self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.txt")
 
         registry_value = registry_key.GetValueByName("PerceivedType")
         self.assertIsNotNone(registry_value)
+
+        # User-only key from UsrClass.dat.
+        registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.divx")
+        self.assertIsNotNone(registry_key)
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.divx")
+
+        # Key present in both UsrClass.dat and SOFTWARE (merged view).
+        registry_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.3gp")
+        self.assertIsNotNone(registry_key)
+        self.assertEqual(registry_key.path, "HKEY_CLASSES_ROOT\\.3gp")
+        self.assertIsInstance(registry_key._registry_key, virtual.MergedWinRegistryKey)
 
         # Test the HKCR root key alias.
         registry_key = win_registry.GetKeyByPath("HKCR\\.txt")
@@ -1254,6 +1266,210 @@ class RegistryTest(test_lib.BaseTestCase):
             registry_key = searcher.GetKeyByPath(key_path)
             self.assertIsNotNone(registry_key)
             self.assertEqual(registry_key.path, key_path)
+
+    def _CreateFakeMergedClassesRootRegistry(self):
+        """Creates a registry with both user and machine Software\\Classes files.
+
+        Returns:
+          WinRegistry: Windows Registry.
+        """
+        software_file = fake.FakeWinRegistryFile()
+        software_file.AddKeyByPath(
+            "\\Classes",
+            fake.FakeWinRegistryKey(
+                ".txt", values=[fake.FakeWinRegistryValue("MachineOnly", data=b"m")]
+            ),
+        )
+        software_file.AddKeyByPath(
+            "\\Classes\\.txt", fake.FakeWinRegistryKey("ShellNew")
+        )
+        software_file.AddKeyByPath(
+            "\\Classes",
+            fake.FakeWinRegistryKey(
+                ".shared",
+                values=[
+                    fake.FakeWinRegistryValue(None, data=b"machine-default"),
+                    fake.FakeWinRegistryValue("SharedVal", data=b"machine"),
+                    fake.FakeWinRegistryValue("MachineVal", data=b"m"),
+                ],
+            ),
+        )
+        software_file.AddKeyByPath(
+            "\\Classes\\.shared",
+            fake.FakeWinRegistryKey(
+                "Sub", values=[fake.FakeWinRegistryValue("K", data=b"machine")]
+            ),
+        )
+        software_file.AddKeyByPath(
+            "\\Classes\\.shared", fake.FakeWinRegistryKey("MachineSub")
+        )
+        software_file.Open(None)
+
+        usrclass_file = fake.FakeWinRegistryFile()
+        usrclass_file.AddKeyByPath(
+            "\\",
+            fake.FakeWinRegistryKey(
+                ".user", values=[fake.FakeWinRegistryValue("UserOnly", data=b"u")]
+            ),
+        )
+        usrclass_file.AddKeyByPath(
+            "\\",
+            fake.FakeWinRegistryKey(
+                ".shared",
+                values=[
+                    fake.FakeWinRegistryValue(None, data=b"user-default"),
+                    fake.FakeWinRegistryValue("sharedval", data=b"user"),
+                    fake.FakeWinRegistryValue("UserVal", data=b"u"),
+                ],
+            ),
+        )
+        usrclass_file.AddKeyByPath(
+            "\\.shared",
+            fake.FakeWinRegistryKey(
+                "sub", values=[fake.FakeWinRegistryValue("K", data=b"user")]
+            ),
+        )
+        usrclass_file.AddKeyByPath("\\.shared", fake.FakeWinRegistryKey("UserSub"))
+        usrclass_file.Open(None)
+
+        win_registry = registry.WinRegistry()
+        win_registry.MapFile("HKEY_LOCAL_MACHINE\\Software", software_file)
+        win_registry.MapFile("HKEY_CURRENT_USER\\Software\\Classes", usrclass_file)
+        return win_registry
+
+    def testMergedClassesRootWithFakeFiles(self):
+        """Tests the merged HKEY_CLASSES_ROOT view of user and machine classes."""
+        win_registry = self._CreateFakeMergedClassesRootRegistry()
+
+        classes_root = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT")
+        self.assertIsInstance(classes_root, virtual.VirtualWinRegistryKey)
+        self.assertEqual(classes_root.name, "HKEY_CLASSES_ROOT")
+        self.assertEqual(classes_root.path, "HKEY_CLASSES_ROOT")
+        self.assertEqual(classes_root.number_of_subkeys, 3)
+        self.assertEqual(
+            [subkey.path for subkey in classes_root.GetSubkeys()],
+            [
+                "HKEY_CLASSES_ROOT\\.user",
+                "HKEY_CLASSES_ROOT\\.shared",
+                "HKEY_CLASSES_ROOT\\.txt",
+            ],
+        )
+
+        # User-only and machine-only keys resolve directly.
+        user_only = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.user")
+        self.assertEqual(user_only.path, "HKEY_CLASSES_ROOT\\.user")
+        self.assertEqual(user_only.GetValueByName("UserOnly").data, b"u")
+
+        machine_only = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.txt")
+        self.assertEqual(machine_only.path, "HKEY_CLASSES_ROOT\\.txt")
+        self.assertEqual(machine_only.GetValueByName("MachineOnly").data, b"m")
+
+        # Overlapping key merges values and subkeys with per-user precedence.
+        shared_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.shared")
+        self.assertEqual(shared_key.path, "HKEY_CLASSES_ROOT\\.shared")
+        self.assertEqual(shared_key.number_of_values, 4)
+        self.assertEqual(shared_key.GetValueByName("").data, b"user-default")
+        self.assertEqual(shared_key.GetValueByName("SharedVal").data, b"user")
+        self.assertEqual(shared_key.GetValueByName("UserVal").data, b"u")
+        self.assertEqual(shared_key.GetValueByName("MachineVal").data, b"m")
+
+        self.assertEqual(shared_key.number_of_subkeys, 3)
+        self.assertEqual(
+            [subkey.path for subkey in shared_key.GetSubkeys()],
+            [
+                "HKEY_CLASSES_ROOT\\.shared\\sub",
+                "HKEY_CLASSES_ROOT\\.shared\\UserSub",
+                "HKEY_CLASSES_ROOT\\.shared\\MachineSub",
+            ],
+        )
+
+        # Recursive merging of nested overlapping subkey.
+        nested_sub = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.shared\\Sub")
+        self.assertEqual(nested_sub.GetValueByName("K").data, b"user")
+
+        # Full tree recursion yields each merged key once under HKEY_CLASSES_ROOT.
+        self.assertEqual(
+            [key.path for key in classes_root.RecurseKeys()],
+            [
+                "HKEY_CLASSES_ROOT",
+                "HKEY_CLASSES_ROOT\\.user",
+                "HKEY_CLASSES_ROOT\\.shared",
+                "HKEY_CLASSES_ROOT\\.shared\\sub",
+                "HKEY_CLASSES_ROOT\\.shared\\UserSub",
+                "HKEY_CLASSES_ROOT\\.shared\\MachineSub",
+                "HKEY_CLASSES_ROOT\\.txt",
+                "HKEY_CLASSES_ROOT\\.txt\\ShellNew",
+            ],
+        )
+
+        # Searcher finds user-only, machine-only and merged keys without duplicates.
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+        find_spec = registry_searcher.FindSpec(key_path_glob="HKEY_CLASSES_ROOT\\*")
+        self.assertEqual(
+            sorted(searcher.Find(find_specs=[find_spec])),
+            [
+                "HKEY_CLASSES_ROOT\\.shared",
+                "HKEY_CLASSES_ROOT\\.txt",
+                "HKEY_CLASSES_ROOT\\.user",
+            ],
+        )
+
+        # Underlying machine and user keys keep their original paths and values.
+        machine_shared = win_registry.GetKeyByPath(
+            "HKEY_LOCAL_MACHINE\\Software\\Classes\\.shared"
+        )
+        self.assertEqual(
+            machine_shared.path, "HKEY_LOCAL_MACHINE\\Software\\Classes\\.shared"
+        )
+        self.assertEqual(machine_shared.GetValueByName("SharedVal").data, b"machine")
+
+        user_shared = win_registry.GetKeyByPath(
+            "HKEY_CURRENT_USER\\Software\\Classes\\.shared"
+        )
+        self.assertEqual(
+            user_shared.path, "HKEY_CURRENT_USER\\Software\\Classes\\.shared"
+        )
+        self.assertEqual(user_shared.GetValueByName("SharedVal").data, b"user")
+
+    def testClassesRootWithOnlyUserClasses(self):
+        """Tests HKEY_CLASSES_ROOT when only user Software\\Classes exists."""
+        usrclass_file = fake.FakeWinRegistryFile()
+        usrclass_file.AddKeyByPath("\\", fake.FakeWinRegistryKey(".user"))
+        usrclass_file.Open(None)
+
+        win_registry = registry.WinRegistry()
+        win_registry.MapFile("HKEY_CURRENT_USER\\Software\\Classes", usrclass_file)
+
+        classes_root = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT")
+        self.assertIsNotNone(classes_root)
+        self.assertEqual(classes_root.path, "HKEY_CLASSES_ROOT")
+        self.assertEqual(classes_root.number_of_subkeys, 1)
+
+        user_key = win_registry.GetKeyByPath("HKEY_CLASSES_ROOT\\.user")
+        self.assertIsNotNone(user_key)
+        self.assertEqual(user_key.path, "HKEY_CLASSES_ROOT\\.user")
+
+    def testGetRootKeyWithMergedClassesRootMappedAfterwards(self):
+        """Tests merged HKEY_CLASSES_ROOT when hives are mapped after GetRootKey."""
+        win_registry = registry.WinRegistry()
+        root_key = win_registry.GetRootKey()
+        classes_root = root_key.GetSubkeyByName("HKEY_CLASSES_ROOT")
+        self.assertEqual(classes_root.number_of_subkeys, 0)
+
+        software_file = self._CreateFakeSoftwareFile()
+        usrclass_file = fake.FakeWinRegistryFile()
+        usrclass_file.AddKeyByPath("\\", fake.FakeWinRegistryKey(".user"))
+        usrclass_file.Open(None)
+
+        win_registry.MapFile("HKEY_LOCAL_MACHINE\\Software", software_file)
+        win_registry.MapFile("HKEY_CURRENT_USER\\Software\\Classes", usrclass_file)
+
+        self.assertEqual(classes_root.number_of_subkeys, 2)
+        self.assertIsInstance(classes_root._registry_key, virtual.MergedWinRegistryKey)
+        self.assertEqual(
+            [subkey.path for subkey in classes_root.GetSubkeys()],
+            ["HKEY_CLASSES_ROOT\\.user", "HKEY_CLASSES_ROOT\\.txt"],
+        )
 
     def testGetRootKeyDoesNotCreateReferenceCycle(self):
         """Tests that GetRootKey does not keep WinRegistry alive via a cycle."""

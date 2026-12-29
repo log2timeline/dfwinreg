@@ -652,5 +652,214 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         self.assertEqual(system_key.number_of_subkeys, 9)
 
 
+class MergedWinRegistryKeyTest(test_lib.BaseTestCase):
+    """Tests for the merged Windows Registry key."""
+
+    def _CreateMergedKey(self):
+        """Creates a merged key with overlapping and disjoint subkeys and values.
+
+        Returns:
+          MergedWinRegistryKey: merged Windows Registry key.
+        """
+        primary_shared = fake.FakeWinRegistryKey(
+            "Shared",
+            values=[
+                fake.FakeWinRegistryValue("Override", data=b"user"),
+                fake.FakeWinRegistryValue("UserOnly", data=b"u"),
+            ],
+        )
+        primary_shared.AddSubkey("UserLeaf", fake.FakeWinRegistryKey("UserLeaf"))
+
+        primary_key = fake.FakeWinRegistryKey(
+            "Classes",
+            offset=100,
+            values=[
+                fake.FakeWinRegistryValue(None, data=b"user-default"),
+                fake.FakeWinRegistryValue("SharedValue", data=b"user"),
+                fake.FakeWinRegistryValue("PrimaryOnly", data=b"p"),
+            ],
+        )
+        primary_key.AddSubkey("PrimarySub", fake.FakeWinRegistryKey("PrimarySub"))
+        primary_key.AddSubkey("Shared", primary_shared)
+
+        fallback_shared = fake.FakeWinRegistryKey(
+            "shared",
+            values=[
+                fake.FakeWinRegistryValue("override", data=b"machine"),
+                fake.FakeWinRegistryValue("MachineOnly", data=b"m"),
+            ],
+        )
+        fallback_shared.AddSubkey("MachineLeaf", fake.FakeWinRegistryKey("MachineLeaf"))
+
+        fallback_key = fake.FakeWinRegistryKey(
+            "Classes",
+            offset=200,
+            values=[
+                fake.FakeWinRegistryValue(None, data=b"machine-default"),
+                fake.FakeWinRegistryValue("sharedvalue", data=b"machine"),
+                fake.FakeWinRegistryValue("FallbackOnly", data=b"f"),
+            ],
+        )
+        fallback_key.AddSubkey("shared", fallback_shared)
+        fallback_key.AddSubkey("FallbackSub", fake.FakeWinRegistryKey("FallbackSub"))
+
+        return virtual.MergedWinRegistryKey(primary_key, fallback_key)
+
+    def testProperties(self):
+        """Tests the properties of a merged key."""
+        merged_key = self._CreateMergedKey()
+
+        self.assertIsNone(merged_key.class_name)
+        self.assertIsNotNone(merged_key.last_written_time)
+        self.assertEqual(merged_key.name, "Classes")
+        self.assertEqual(merged_key.offset, 100)
+        self.assertEqual(merged_key.number_of_subkeys, 3)
+        self.assertEqual(merged_key.number_of_values, 4)
+
+        # Fast paths when one side has no subkeys or values.
+        empty_key = fake.FakeWinRegistryKey("Empty")
+        populated_key = fake.FakeWinRegistryKey(
+            "Populated", values=[fake.FakeWinRegistryValue("Val")]
+        )
+        populated_key.AddSubkey("Sub", fake.FakeWinRegistryKey("Sub"))
+
+        primary_empty = virtual.MergedWinRegistryKey(empty_key, populated_key)
+        self.assertEqual(primary_empty.number_of_subkeys, 1)
+        self.assertEqual(primary_empty.number_of_values, 1)
+
+        fallback_empty = virtual.MergedWinRegistryKey(populated_key, empty_key)
+        self.assertEqual(fallback_empty.number_of_subkeys, 1)
+        self.assertEqual(fallback_empty.number_of_values, 1)
+
+    def testGetSubkeyByIndex(self):
+        """Tests the GetSubkeyByIndex function."""
+        merged_key = self._CreateMergedKey()
+
+        expected_names = ["PrimarySub", "Shared", "FallbackSub"]
+        for index, expected_name in enumerate(expected_names):
+            subkey = merged_key.GetSubkeyByIndex(index)
+            self.assertEqual(subkey.name, expected_name)
+
+        self.assertIsInstance(
+            merged_key.GetSubkeyByIndex(1), virtual.MergedWinRegistryKey
+        )
+
+        with self.assertRaises(IndexError):
+            merged_key.GetSubkeyByIndex(-1)
+
+        with self.assertRaises(IndexError):
+            merged_key.GetSubkeyByIndex(3)
+
+        # Fast paths when one side has no subkeys.
+        empty_key = fake.FakeWinRegistryKey("Empty")
+        populated_key = fake.FakeWinRegistryKey("Populated")
+        populated_key.AddSubkey("Sub", fake.FakeWinRegistryKey("Sub"))
+
+        primary_empty = virtual.MergedWinRegistryKey(empty_key, populated_key)
+        self.assertEqual(primary_empty.GetSubkeyByIndex(0).name, "Sub")
+
+        fallback_empty = virtual.MergedWinRegistryKey(populated_key, empty_key)
+        self.assertEqual(fallback_empty.GetSubkeyByIndex(0).name, "Sub")
+
+    def testGetSubkeyByName(self):
+        """Tests the GetSubkeyByName function."""
+        merged_key = self._CreateMergedKey()
+
+        subkey = merged_key.GetSubkeyByName("primarysub")
+        self.assertIsNotNone(subkey)
+        self.assertEqual(subkey.name, "PrimarySub")
+        self.assertNotIsInstance(subkey, virtual.MergedWinRegistryKey)
+
+        subkey = merged_key.GetSubkeyByName("fallbacksub")
+        self.assertIsNotNone(subkey)
+        self.assertEqual(subkey.name, "FallbackSub")
+        self.assertNotIsInstance(subkey, virtual.MergedWinRegistryKey)
+
+        shared_subkey = merged_key.GetSubkeyByName("SHARED")
+        self.assertIsInstance(shared_subkey, virtual.MergedWinRegistryKey)
+        self.assertEqual(shared_subkey.name, "Shared")
+        self.assertEqual(shared_subkey.GetValueByName("Override").data, b"user")
+        self.assertEqual(shared_subkey.GetValueByName("UserOnly").data, b"u")
+        self.assertEqual(shared_subkey.GetValueByName("MachineOnly").data, b"m")
+
+        self.assertIsNone(merged_key.GetSubkeyByName("Bogus"))
+
+    def testGetSubkeyByPath(self):
+        """Tests the GetSubkeyByPath function."""
+        merged_key = self._CreateMergedKey()
+
+        self.assertIs(merged_key.GetSubkeyByPath(""), merged_key)
+        self.assertEqual(
+            merged_key.GetSubkeyByPath("Shared\\UserLeaf").name, "UserLeaf"
+        )
+        self.assertEqual(
+            merged_key.GetSubkeyByPath("Shared\\MachineLeaf").name, "MachineLeaf"
+        )
+        self.assertIsNone(merged_key.GetSubkeyByPath("Shared\\Bogus"))
+        self.assertIsNone(merged_key.GetSubkeyByPath("Bogus\\Leaf"))
+
+    def testGetSubkeys(self):
+        """Tests the GetSubkeys function."""
+        merged_key = self._CreateMergedKey()
+
+        subkeys = list(merged_key.GetSubkeys())
+        self.assertEqual(
+            [subkey.name for subkey in subkeys], ["PrimarySub", "Shared", "FallbackSub"]
+        )
+        self.assertIsInstance(subkeys[1], virtual.MergedWinRegistryKey)
+
+        # Fast paths when one side has no subkeys.
+        empty_key = fake.FakeWinRegistryKey("Empty")
+        populated_key = fake.FakeWinRegistryKey("Populated")
+        populated_key.AddSubkey("Sub", fake.FakeWinRegistryKey("Sub"))
+
+        primary_empty = virtual.MergedWinRegistryKey(empty_key, populated_key)
+        self.assertEqual(
+            [subkey.name for subkey in primary_empty.GetSubkeys()], ["Sub"]
+        )
+
+        fallback_empty = virtual.MergedWinRegistryKey(populated_key, empty_key)
+        self.assertEqual(
+            [subkey.name for subkey in fallback_empty.GetSubkeys()], ["Sub"]
+        )
+
+    def testGetValueByName(self):
+        """Tests the GetValueByName function."""
+        merged_key = self._CreateMergedKey()
+
+        self.assertEqual(merged_key.GetValueByName("").data, b"user-default")
+        self.assertEqual(merged_key.GetValueByName("SHAREDVALUE").data, b"user")
+        self.assertEqual(merged_key.GetValueByName("PrimaryOnly").data, b"p")
+        self.assertEqual(merged_key.GetValueByName("FallbackOnly").data, b"f")
+        self.assertIsNone(merged_key.GetValueByName("Bogus"))
+
+    def testGetValues(self):
+        """Tests the GetValues function."""
+        merged_key = self._CreateMergedKey()
+
+        values = list(merged_key.GetValues())
+        self.assertEqual(
+            [(value.name, value.data) for value in values],
+            [
+                (None, b"user-default"),
+                ("SharedValue", b"user"),
+                ("PrimaryOnly", b"p"),
+                ("FallbackOnly", b"f"),
+            ],
+        )
+
+        # Fast paths when one side has no values.
+        empty_key = fake.FakeWinRegistryKey("Empty")
+        populated_key = fake.FakeWinRegistryKey(
+            "Populated", values=[fake.FakeWinRegistryValue("Val", data=b"1")]
+        )
+
+        primary_empty = virtual.MergedWinRegistryKey(empty_key, populated_key)
+        self.assertEqual([value.name for value in primary_empty.GetValues()], ["Val"])
+
+        fallback_empty = virtual.MergedWinRegistryKey(populated_key, empty_key)
+        self.assertEqual([value.name for value in fallback_empty.GetValues()], ["Val"])
+
+
 if __name__ == "__main__":
     unittest.main()
