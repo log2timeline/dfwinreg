@@ -634,6 +634,8 @@ class WinRegistry:
 
     def Close(self):
         """Closes all mapped Windows Registry files."""
+        self._mapped_version += 1
+
         for key_path_prefix_upper, registry_file in self._registry_files.items():
             self._registry_files[key_path_prefix_upper] = None
             if registry_file:

@@ -508,6 +508,7 @@ class WinRegistrySearcher:
             raise ValueError("Missing Windows Registry value.")
 
         super().__init__()
+        self._found_mapped_version = None
         self._found_registry_key = None
         self._win_registry = win_registry
 
@@ -527,8 +528,16 @@ class WinRegistrySearcher:
         ):
             # TODO: add support for CompareTraits.
             if find_spec.CompareValueName(matching_key):
-                self._found_registry_key = matching_key
-                yield matching_key.path
+                # Note that virtual keys are not kept since these are not necessarily
+                # backed by a Windows Registry file.
+                if not isinstance(matching_key, virtual.VirtualWinRegistryKey):
+                    self._found_mapped_version = self._GetMappedVersion()
+                    self._found_registry_key = matching_key
+
+                try:
+                    yield matching_key.path
+                finally:
+                    self._found_registry_key = None
 
     def _FindKeysInKey(self, registry_key, find_specs, segment_index):
         """Searches for keys matching key path specifications within a key.
@@ -620,6 +629,16 @@ class WinRegistrySearcher:
                     key_path = matching_key.path
                 yield key_path, value_name
 
+    def _GetMappedVersion(self):
+        """Retrieves the version of the mappings of the Windows Registry.
+
+        Returns:
+          int: version, which changes when a Windows Registry file is mapped or the
+              Windows Registry is closed, or None if not available.
+        """
+        # pylint: disable=protected-access
+        return getattr(self._win_registry, "_mapped_version", None)
+
     def Find(self, find_specs=None):
         """Searches for matching keys within the Windows Registry.
 
@@ -634,11 +653,8 @@ class WinRegistrySearcher:
             find_specs = [FindSpec()]
 
         root_registry_key = self._win_registry.GetRootKey()
-        try:
-            for sub_registry_key in root_registry_key.GetSubkeys():
-                yield from self._FindInKey(sub_registry_key, find_specs, 0)
-        finally:
-            self._found_registry_key = None
+        for sub_registry_key in root_registry_key.GetSubkeys():
+            yield from self._FindInKey(sub_registry_key, find_specs, 0)
 
     def FindValues(self, find_specs=None):
         """Searches for matching values within the Windows Registry.
@@ -663,7 +679,8 @@ class WinRegistrySearcher:
         """Retrieves a Windows Registry key for a path specification.
 
         Note that a key path that was just yielded by Find is not looked up again,
-        since a lookup by path scans the subkeys of every parent key.
+        since a lookup by path scans the subkeys of every parent key, unless the
+        mappings of the Windows Registry have changed.
 
         Args:
           key_path (str): key path.
@@ -671,12 +688,10 @@ class WinRegistrySearcher:
         Returns:
           WinRegistryKey: Windows Registry key or None.
         """
-        # Note that virtual keys are looked up since these are not necessarily
-        # backed by a Windows Registry file.
         registry_key = self._found_registry_key
         if (
             registry_key is not None
-            and not isinstance(registry_key, virtual.VirtualWinRegistryKey)
+            and self._found_mapped_version == self._GetMappedVersion()
             and registry_key.path == key_path
         ):
             return registry_key
