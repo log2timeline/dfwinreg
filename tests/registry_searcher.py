@@ -606,6 +606,36 @@ class FindSpecTest(test_lib.BaseTestCase):
         self.assertEqual(result, (True, None))
 
 
+class _CountingWinRegistry(registry.WinRegistry):
+    """Windows Registry that keeps track of the key paths that are looked up.
+
+    Attributes:
+      key_paths (list[str]): key paths passed to GetKeyByPath.
+    """
+
+    def __init__(self, registry_file_reader=None):
+        """Initializes the Windows Registry.
+
+        Args:
+          registry_file_reader (Optional[WinRegistryFileReader]): Windows Registry
+              file reader.
+        """
+        super().__init__(registry_file_reader=registry_file_reader)
+        self.key_paths = []
+
+    def GetKeyByPath(self, key_path):
+        """Retrieves the key for a specific path.
+
+        Args:
+          key_path (str): Windows Registry key path.
+
+        Returns:
+          WinRegistryKey: Windows Registry key or None if not available.
+        """
+        self.key_paths.append(key_path)
+        return super().GetKeyByPath(key_path)
+
+
 class _CountingWinRegistryKey(fake.FakeWinRegistryKey):
     """Fake Windows Registry key that counts builds of the key path."""
 
@@ -1268,6 +1298,153 @@ class WinRegistrySearcherTest(test_lib.BaseTestCase):
             "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control"
         )
         self.assertIsNotNone(registry_key)
+
+    def testGetKeyByPathOfFoundKey(self):
+        """Tests the GetKeyByPath function on a key yielded by Find."""
+        test_path = self._GetTestFilePath(["SYSTEM"])
+        self._SkipIfPathNotExists(test_path)
+
+        win_registry = _CountingWinRegistry(
+            registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
+        )
+        win_registry.OpenAndMapFile(test_path)
+
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+        find_spec = registry_searcher.FindSpec(
+            key_path_glob="HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\*"
+        )
+        number_of_keys = 0
+        for key_path in searcher.Find(find_specs=[find_spec]):
+            # Test that the found key is not looked up again.
+            win_registry.key_paths = []
+            registry_key = searcher.GetKeyByPath(key_path)
+            self.assertEqual(win_registry.key_paths, [])
+
+            # Test that the found key is the same as the key that is looked up.
+            expected_registry_key = win_registry.GetKeyByPath(key_path)
+            self.assertEqual(registry_key.path, expected_registry_key.path)
+            self.assertEqual(registry_key.offset, expected_registry_key.offset)
+            number_of_keys += 1
+
+            # Test that a different key path is looked up.
+            win_registry.key_paths = []
+            registry_key = searcher.GetKeyByPath("HKEY_LOCAL_MACHINE\\System")
+            self.assertEqual(registry_key.path, "HKEY_LOCAL_MACHINE\\System")
+            self.assertEqual(win_registry.key_paths, ["HKEY_LOCAL_MACHINE\\System"])
+
+        self.assertGreater(number_of_keys, 0)
+
+        # Test that no key is kept after the search has finished.
+        self.assertIsNone(searcher._found_registry_key)
+
+        # Test that no key is kept after the search has been stopped early.
+        generator = searcher.Find(find_specs=[find_spec])
+        for _ in generator:
+            self.assertIsNotNone(searcher._found_registry_key)
+            break
+
+        generator.close()
+        self.assertIsNone(searcher._found_registry_key)
+
+        # Test that a virtual key is not kept.
+        find_spec = registry_searcher.FindSpec(key_path="HKEY_USERS")
+        for key_path in searcher.Find(find_specs=[find_spec]):
+            self.assertEqual(key_path, "HKEY_USERS")
+            self.assertIsNone(searcher._found_registry_key)
+            self.assertIsNone(searcher.GetKeyByPath(key_path))
+
+    def testGetKeyByPathOfFoundKeyWithChangedMappings(self):
+        """Tests the GetKeyByPath function after the mappings have changed."""
+        test_path = self._GetTestFilePath(["SYSTEM"])
+        self._SkipIfPathNotExists(test_path)
+
+        win_registry = _CountingWinRegistry(
+            registry_file_reader=test_registry.TestREGFWinRegistryFileReader()
+        )
+        win_registry.OpenAndMapFile(test_path)
+
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+        find_spec = registry_searcher.FindSpec(
+            key_path="HKEY_LOCAL_MACHINE\\System\\Select"
+        )
+
+        # Test mapping another file while the search is paused.
+        generator = searcher.Find(find_specs=[find_spec])
+        key_path = next(generator)
+        found_registry_key = searcher.GetKeyByPath(key_path)
+        self.assertIsNotNone(found_registry_key)
+
+        win_registry.OpenAndMapFile(test_path)
+
+        win_registry.key_paths = []
+        registry_key = searcher.GetKeyByPath(key_path)
+        self.assertEqual(win_registry.key_paths, [key_path])
+        self.assertIsNot(registry_key, found_registry_key)
+        self.assertEqual(registry_key.number_of_values, 4)
+
+        generator.close()
+
+        # Test closing the Windows Registry while the search is paused.
+        generator = searcher.Find(find_specs=[find_spec])
+        key_path = next(generator)
+        self.assertIsNotNone(searcher.GetKeyByPath(key_path))
+
+        win_registry.Close()
+
+        self.assertIsNone(searcher.GetKeyByPath(key_path))
+
+        generator.close()
+
+    def testGetKeyByPathOfFoundKeyWithContinuedSearch(self):
+        """Tests the GetKeyByPath function on a search continued with new mappings."""
+        registry_files = []
+        for _ in range(2):
+            registry_file = fake.FakeWinRegistryFile()
+            for name in ("Key1", "Key2", "Key3", "Key4"):
+                registry_file.AddKeyByPath("\\", fake.FakeWinRegistryKey(name))
+            registry_files.append(registry_file)
+
+        win_registry = _CountingWinRegistry()
+        win_registry.MapFile("HKEY_LOCAL_MACHINE\\System", registry_files[0])
+
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+        find_spec = registry_searcher.FindSpec(
+            key_path_glob="HKEY_LOCAL_MACHINE\\System\\*"
+        )
+        generator = searcher.Find(find_specs=[find_spec])
+        key_path = next(generator)
+
+        win_registry.key_paths = []
+        old_registry_key = searcher.GetKeyByPath(key_path)
+        self.assertEqual(win_registry.key_paths, [])
+
+        # Test continuing the search after another file was mapped.
+        win_registry.MapFile("HKEY_LOCAL_MACHINE\\System", registry_files[1])
+
+        key_path = next(generator)
+
+        win_registry.key_paths = []
+        registry_key = searcher.GetKeyByPath(key_path)
+        self.assertEqual(win_registry.key_paths, [key_path])
+        self.assertIs(registry_key, registry_files[1].GetKeyByPath("\\Key2"))
+
+        # Test that a new search uses the file that is mapped.
+        new_generator = searcher.Find(find_specs=[find_spec])
+        key_path = next(new_generator)
+
+        win_registry.key_paths = []
+        registry_key = searcher.GetKeyByPath(key_path)
+        self.assertEqual(win_registry.key_paths, [])
+        self.assertIsNot(registry_key, old_registry_key)
+        self.assertIs(registry_key, registry_files[1].GetKeyByPath("\\Key1"))
+
+        # Test continuing the search after the Windows Registry was closed.
+        win_registry.Close()
+
+        for paused_generator in (generator, new_generator):
+            key_path = next(paused_generator)
+            self.assertIsNone(searcher.GetKeyByPath(key_path))
+            paused_generator.close()
 
     def testSplitKeyPath(self):
         """Tests the SplitKeyPath function."""
