@@ -13,9 +13,14 @@ from tests import test_lib
 class FakePyREGFKey:
     """Fake pyregf key for testing."""
 
-    def __init__(self):
-        """Initializes a fake pyregf key."""
+    def __init__(self, corrupted=False):
+        """Initializes a fake pyregf key.
+
+        Args:
+          corrupted (Optional[bool]): True if the key is corrupted.
+        """
         super().__init__()
+        self.corrupted = corrupted
         self.number_of_sub_keys = 1
 
     # pylint: disable=invalid-name,redundant-returns-doc,unused-argument
@@ -57,20 +62,23 @@ class FakePyREGFFile:
     """Fake pyregf file for testing.
 
     Attributes:
+      corrupted (bool): True if the file is corrupted.
       key_paths (list[str]): key paths passed to get_key_by_path.
     """
 
-    def __init__(self, keys):
+    def __init__(self, keys=None, corrupted=False):
         """Initializes a fake pyregf file.
 
         Args:
-          keys (dict[str, object]): pyregf keys per key path.
+          keys (Optional[dict[str, object]]): pyregf keys per key path.
+          corrupted (Optional[bool]): True if the file is corrupted.
         """
         super().__init__()
         self._keys = {
             self._GetComparableKeyPath(key_path): pyregf_key
-            for key_path, pyregf_key in keys.items()
+            for key_path, pyregf_key in (keys or {}).items()
         }
+        self.corrupted = corrupted
         self.key_paths = []
 
     def _GetComparableKeyPath(self, key_path):
@@ -127,6 +135,7 @@ class FakePyREGFValue:
     """Fake pyregf value for testing.
 
     Attributes:
+      corrupted (bool): True if the value is corrupted.
       name (str): name of the value.
       type (int): value type.
     """
@@ -138,6 +147,7 @@ class FakePyREGFValue:
         exception=None,
         name="Test",
         value_type=definitions.REG_SZ,
+        corrupted=False,
     ):
         """Initializes a fake pyregf value.
 
@@ -145,9 +155,11 @@ class FakePyREGFValue:
           exception (Optional[Exception]): exception to raise on reads.
           name (Optional[str]): name of the value.
           value_type (Optional[int]): value type.
+          corrupted (Optional[bool]): True if the value is corrupted.
         """
         super().__init__()
         self._exception = exception or OSError("raised for testing purposes.")
+        self.corrupted = corrupted
         self.name = name
         self.type = value_type
 
@@ -566,6 +578,30 @@ class REGFWinRegistryFileTest(test_lib.BaseTestCase):
             finally:
                 registry_file.Close()
 
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        registry_file = regf.REGFWinRegistryFile()
+        registry_file._regf_file = FakePyREGFFile()
+        self.assertFalse(registry_file.is_corrupted)
+
+        registry_file._regf_file = FakePyREGFFile(corrupted=True)
+        self.assertTrue(registry_file.is_corrupted)
+
+        registry_file = regf.REGFWinRegistryFile()
+        self.assertFalse(registry_file.is_corrupted)
+
+        test_path = self._GetTestFilePath(["SYSTEM"])
+        self._SkipIfPathNotExists(test_path)
+
+        with open(test_path, "rb") as file_object:
+            registry_file.Open(file_object)
+
+            try:
+                self.assertFalse(registry_file.is_corrupted)
+
+            finally:
+                registry_file.Close()
+
     def testOpenClose(self):
         """Tests the Open and Close functions."""
         test_path = self._GetTestFilePath(["NTUSER.DAT"])
@@ -796,6 +832,7 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
                 self.assertEqual(registry_key.number_of_values, 0)
                 self.assertEqual(registry_key.offset, 4372)
                 self.assertEqual(registry_key.path, key_path)
+                self.assertIsInstance(registry_key.is_corrupted, bool)
 
                 self.assertIsNotNone(registry_key.last_written_time)
                 timestamp = registry_key.last_written_time.timestamp
@@ -809,6 +846,14 @@ class REGFWinRegistryKeyTest(test_lib.BaseTestCase):
 
             finally:
                 registry_file.Close()
+
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        registry_key = regf.REGFWinRegistryKey(FakePyREGFKey())
+        self.assertFalse(registry_key.is_corrupted)
+
+        registry_key = regf.REGFWinRegistryKey(FakePyREGFKey(corrupted=True))
+        self.assertTrue(registry_key.is_corrupted)
 
     def testGetSubkeyByIndex(self):
         """Tests the GetSubkeyByIndex function."""
@@ -1360,6 +1405,7 @@ class REGFWinRegistryValueTest(test_lib.BaseTestCase):
                 self.assertEqual(registry_value.GetDataAsObject(), 65535)
                 self.assertEqual(registry_value.name, value_name)
                 self.assertEqual(registry_value.offset, 105212)
+                self.assertIsInstance(registry_value.is_corrupted, bool)
                 self.assertEqual(registry_value.data, expected_data)
 
                 registry_key = registry_file.GetKeyByPath(
@@ -1407,6 +1453,14 @@ class REGFWinRegistryValueTest(test_lib.BaseTestCase):
 
             finally:
                 registry_file.Close()
+
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        registry_value = regf.REGFWinRegistryValue(FakePyREGFValue())
+        self.assertFalse(registry_value.is_corrupted)
+
+        registry_value = regf.REGFWinRegistryValue(FakePyREGFValue(corrupted=True))
+        self.assertTrue(registry_value.is_corrupted)
 
     def testGetDataAsObject(self):
         """Tests the GetDataAsObject function."""

@@ -11,6 +11,35 @@ from tests import registry as test_registry
 from tests import test_lib
 
 
+class TestCorruptedWinRegistryKey(fake.FakeWinRegistryKey):
+    """Corrupted Windows Registry key for testing."""
+
+    @property
+    def is_corrupted(self):
+        """bool: True if the Windows Registry key is corrupted."""
+        return True
+
+
+class CorruptedWinRegistry:
+    """Windows Registry for testing that contains a corrupted key."""
+
+    # pylint: disable=redundant-returns-doc,unused-argument
+
+    def GetKeyByPath(self, key_path):
+        """Retrieves the key for a specific path.
+
+        Args:
+          key_path (str): Windows Registry key path.
+
+        Returns:
+          WinRegistryKey: Windows Registry key or None if not available.
+        """
+        if key_path != "\\CorruptedKey":
+            return None
+
+        return TestCorruptedWinRegistryKey("CorruptedKey", relative_key_path=key_path)
+
+
 class TestWinRegistry:
     """Windows Registry for testing."""
 
@@ -140,6 +169,44 @@ class VirtualWinRegistryKeyTest(test_lib.BaseTestCase):
         virtual_key = win_registry.GetKeyByPath("\\VirtualKey")
         self.assertIsNotNone(virtual_key)
         self.assertIsNone(virtual_key.class_name)
+
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        win_registry = CorruptedWinRegistry()
+
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "CorruptedKey", registry=win_registry, relative_key_path="\\CorruptedKey"
+        )
+        self.assertTrue(virtual_key.is_corrupted)
+
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "Bogus", registry=win_registry, relative_key_path="\\Bogus"
+        )
+        self.assertFalse(virtual_key.is_corrupted)
+
+        win_registry = TestWinRegistry()
+
+        virtual_key = win_registry.GetKeyByPath("\\VirtualKey")
+        self.assertIsNotNone(virtual_key)
+        self.assertFalse(virtual_key.is_corrupted)
+
+    def testIsCorruptedWithMappedRegistry(self):
+        """Tests the is_corrupted property with a mapped Windows Registry file."""
+        win_registry = self._CreateTestRegistryWithMappedFile()
+
+        mapped_key = win_registry.GetKeyByPath("HKEY_LOCAL_MACHINE\\System")
+        self.assertIsNotNone(mapped_key)
+
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "System",
+            registry=win_registry,
+            relative_key_path="HKEY_LOCAL_MACHINE\\System",
+        )
+        self.assertEqual(virtual_key.is_corrupted, mapped_key.is_corrupted)
+
+        # Check that the property was read from the mapped key.
+        self.assertIsNotNone(virtual_key._registry_key)
+        self.assertEqual(virtual_key._registry_key.offset, mapped_key.offset)
 
     def testLastWrittenTime(self):
         """Tests the last_written_time property."""
@@ -750,11 +817,33 @@ class MergedWinRegistryKeyTest(test_lib.BaseTestCase):
 
         return virtual.MergedWinRegistryKey(primary_key, fallback_key)
 
+    def testIsCorrupted(self):
+        """Tests the is_corrupted property."""
+        corrupted_key = TestCorruptedWinRegistryKey("Classes")
+        registry_key = fake.FakeWinRegistryKey("Classes")
+
+        merged_key = virtual.MergedWinRegistryKey(corrupted_key, registry_key)
+        self.assertTrue(merged_key.is_corrupted)
+
+        merged_key = virtual.MergedWinRegistryKey(registry_key, corrupted_key)
+        self.assertTrue(merged_key.is_corrupted)
+
+        merged_key = virtual.MergedWinRegistryKey(registry_key, registry_key)
+        self.assertFalse(merged_key.is_corrupted)
+
+        virtual_key = virtual.VirtualWinRegistryKey(
+            "HKEY_CLASSES_ROOT",
+            registry_key=virtual.MergedWinRegistryKey(registry_key, corrupted_key),
+            relative_key_path="HKEY_CLASSES_ROOT",
+        )
+        self.assertTrue(virtual_key.is_corrupted)
+
     def testProperties(self):
         """Tests the properties of a merged key."""
         merged_key = self._CreateMergedKey()
 
         self.assertIsNone(merged_key.class_name)
+        self.assertFalse(merged_key.is_corrupted)
         self.assertIsNotNone(merged_key.last_written_time)
         self.assertEqual(merged_key.name, "Classes")
         self.assertEqual(merged_key.offset, 100)
